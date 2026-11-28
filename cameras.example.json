@@ -1,0 +1,6 @@
+{
+  "cameras": [
+    { "name": "Sala",   "ip": "192.168.99.101", "port": 554, "user": "admin", "password": "SENHA", "pathHd": "onvif1", "pathSd": "onvif2", "quality": "auto" },
+    { "name": "Quintal", "ip": "192.168.99.102", "port": 554, "user": "admin", "password": "SENHA", "pathHd": "onvif1", "pathSd": "onvif2", "quality": "auto" }
+  ]
+}
