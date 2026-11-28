@@ -14,6 +14,7 @@ data class CameraCfg(
     val quality: String, // "auto" | "hd" | "sd"
     val split: Boolean = false, // camera de duas lentes: 2 videos empilhados no mesmo quadro
     val tcp: Boolean = false, // opcao: midia por TCP em vez de UDP
+    val soft: Boolean = false, // decodificador por software (so cabe no SD): plano B quando o de hardware nao entrega imagem
     val showInfo: Boolean = false, // opcao: mostra a qualidade em uso (HD/SD) num canto
     val showReason: Boolean = true, // opcao: mostra o motivo tecnico da falha na tela
 ) {

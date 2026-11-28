@@ -84,7 +84,9 @@ class SetupActivity : Activity() {
             WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_HIDDEN or WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE,
         )
         val old = try { Config.parse(MainActivity.readConfig(this) ?: "") } catch (e: Exception) { emptyList() }
-        old.firstOrNull()?.let { optTcp = it.tcp; optInfo = it.showInfo; optReason = it.showReason }
+        // a ultima escolha vale: o TCP pode ter sido mudado tocando no indicador da tela da camera
+        val sp = getSharedPreferences("simplecam", MODE_PRIVATE)
+        old.firstOrNull()?.let { optTcp = sp.getBoolean("tcp_${it.ip}", it.tcp); optInfo = it.showInfo; optReason = it.showReason }
         user = old.firstOrNull()?.user ?: Config.DEFAULT_USER // usuario nao e pedido: padrao admin
 
         // ---- coluna esquerda: cameras
@@ -155,7 +157,20 @@ class SetupActivity : Activity() {
             body.addView(cams, lp()); body.addView(acc, lp(16)); body.addView(opts, lp(16))
         }
         val col = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(28), dp(16), dp(28), dp(16)) }
-        col.addView(text("SimpleCam", 28f, Color.WHITE, true))
+        val top = LinearLayout(this).apply { gravity = Gravity.CENTER_VERTICAL }
+        top.addView(text("SimpleCam", 28f, Color.WHITE, true), LinearLayout.LayoutParams(0, -2, 1f))
+        // botao de power: fecha o app e volta para a tela inicial do Android
+        top.addView(TextView(this).apply {
+            text = "Sair"; textSize = 20f; gravity = Gravity.CENTER; typeface = Typeface.DEFAULT_BOLD
+            compoundDrawablePadding = dp(10)
+            resources.getDrawable(R.drawable.ic_power, theme).also { it.setBounds(0, 0, dp(28), dp(28)) }
+                .let { setCompoundDrawables(it, null, null, null) }
+            setTextColor(0xFFFF6B6B.toInt()); setPadding(dp(22), dp(10), dp(22), dp(10)); minHeight = dp(56)
+            isFocusable = true; isClickable = true
+            background = focusable(INNER, 14, 0xFF6B2E33.toInt(), 0xFF3A1A1E.toInt())
+            setOnClickListener { finishAffinity() }
+        }, LinearLayout.LayoutParams(-2, -2))
+        col.addView(top, LinearLayout.LayoutParams(-1, -2))
         col.addView(text("Escolha a câmera, confira a senha e aperte Entrar", 14f, MUTED), lp(0))
         // (duas lentes e modo paisagem agora sao sempre ativos)
         col.addView(body, lp(12))
@@ -272,9 +287,12 @@ class SetupActivity : Activity() {
         File(filesDir, "cameras.json").writeText(
             JSONObject().put("cameras", arr).put("landscape", true).put("options", options).toString())
         File(getExternalFilesDir(null), "cameras.json").delete()
-        // ao salvar de novo, esquece a queda automatica para SD (tenta o HD outra vez)
         getSharedPreferences("simplecam", MODE_PRIVATE).let { p ->
-            p.edit().apply { p.all.keys.filter { it.startsWith("forceSd_") }.forEach { remove(it) } }.apply()
+            p.edit().apply {
+                // a queda automatica para SD e esquecida (tenta o HD outra vez); escolhas manuais (SD/HD) continuam salvas
+                p.all.keys.filter { it.startsWith("forceSd_") }.forEach { remove(it) }
+                selected.forEach { putBoolean("tcp_$it", optTcp) } // TCP/UDP: a ultima escolha vale
+            }.apply()
         }
         startActivity(Intent(this, MainActivity::class.java))
         finish()

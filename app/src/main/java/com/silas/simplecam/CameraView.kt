@@ -42,9 +42,36 @@ class CameraView(
     @Volatile private var lastFrameAt = 0L
     // Camera dupla em HD (1920x2160, 2 decoders) pode ser pesada demais para TV boxes fracos:
     // se nunca exibiu imagem apos algumas tentativas, cai para o stream SD e lembra disso.
+    private val prefs = ctx.getSharedPreferences("simplecam", Context.MODE_PRIVATE)
     private val sdKey = "forceSd_${cfg.ip}"
-    private var curCfg = if (cfg.split && (ctx.getSharedPreferences("simplecam", Context.MODE_PRIVATE).getBoolean(sdKey, false) ||
-        (cfg.quality.equals("auto", true) && !hdSupported()))) cfg.copy(quality = "sd") else cfg
+    private val qualKey = "qual_${cfg.ip}" // escolha manual (toque no indicador): "hd" | "sd"
+    private val tcpKey = "tcp_${cfg.ip}"
+    private val softKey = "soft_${cfg.ip}" // decoder de software (plano B, so SD)
+    private var manual = prefs.getString(qualKey, null) != null
+    private var curCfg = initialCfg()
+
+    private fun initialCfg(): CameraCfg {
+        var c = cfg
+        val q = prefs.getString(qualKey, null)
+        if (q != null) c = c.copy(quality = q)
+        else if (cfg.split && (prefs.getBoolean(sdKey, false) || (cfg.quality.equals("auto", true) && !hdSupported()))) c = c.copy(quality = "sd")
+        if (prefs.contains(tcpKey)) c = c.copy(tcp = prefs.getBoolean(tcpKey, cfg.tcp))
+        if (c.isSd(total) && prefs.getBoolean(softKey, false)) c = c.copy(soft = true) // software so cabe no SD
+        return c
+    }
+
+    /** Toque no indicador: HD·UDP -> SD·UDP -> HD·TCP -> SD·TCP -> ... (fica salvo e reconecta). */
+    private fun cycleQuality() {
+        val idx = (if (curCfg.tcp) 2 else 0) + (if (curCfg.isSd(total)) 1 else 0)
+        val n = (idx + 1) % 4
+        val sd = n % 2 == 1; val tcp = n >= 2
+        prefs.edit().putString(qualKey, if (sd) "sd" else "hd").putBoolean(tcpKey, tcp).apply()
+        manual = true
+        curCfg = curCfg.copy(quality = if (sd) "sd" else "hd", tcp = tcp, soft = curCfg.soft && sd)
+        updateBadge()
+        delay = 500L
+        reconnect("trocando para ${badge.text}")
+    }
 
     /** O decodificador HEVC do aparelho aguenta o HD da camera dupla (1920x2160 a 20 fps)? Se nao, vai direto para SD. */
     private fun hdSupported(): Boolean = try {
@@ -56,14 +83,26 @@ class CameraView(
     } catch (e: Exception) { true }
     private var failsNoImage = 0
 
-    /** Retorna true se trocou para SD (e o chamador deve reconectar). */
-    private fun maybeFallbackToSd(): Boolean {
-        if (rendered || !cfg.split || curCfg.quality.equals("sd", true)) return false
-        if (++failsNoImage < 2) return false
-        Log.w(tag, "camera dupla sem imagem em HD: usando SD")
-        curCfg = cfg.copy(quality = "sd")
-        // so lembra para as proximas aberturas quando a falha nao e do modo TCP (opcao de teste)
-        if (!cfg.tcp) context.getSharedPreferences("simplecam", Context.MODE_PRIVATE).edit().putBoolean(sdKey, true).apply()
+    /**
+     * Sem imagem nenhuma: 1) HD -> SD (apos 2 falhas); 2) SD com decoder de hardware -> decoder de software (apos 1 falha).
+     * Retorna true se mudou algo (e o chamador deve reconectar).
+     */
+    private fun maybeFallbackToSd(noImage: Boolean = false): Boolean {
+        if (rendered || !cfg.split) return false
+        if (!curCfg.isSd(total)) {
+            if (manual || ++failsNoImage < 2) return false
+            Log.w(tag, "camera dupla sem imagem em HD: usando SD")
+            curCfg = curCfg.copy(quality = "sd")
+            failsNoImage = 0
+            // so lembra para as proximas aberturas quando a falha nao e do modo TCP (opcao de teste)
+            if (!curCfg.tcp) prefs.edit().putBoolean(sdKey, true).apply()
+            return true
+        }
+        // software so quando a conexao esta boa mas o decoder nao entrega imagem (watchdog), nao em erro de rede
+        if (!noImage || curCfg.soft) return false
+        Log.w(tag, "sem imagem com o decoder de hardware: usando decoder de software")
+        curCfg = curCfg.copy(soft = true)
+        prefs.edit().putBoolean(softKey, true).apply()
         return true
     }
 
@@ -71,6 +110,8 @@ class CameraView(
     private val badge = TextView(ctx).apply {
         setTextColor(0xFFFFFFFF.toInt()); textSize = 12f; setPadding(12, 4, 12, 4)
         setBackgroundColor(0x99000000.toInt())
+        isFocusable = true; isClickable = true
+        setOnClickListener { cycleQuality() }
     }
 
     init {
@@ -84,7 +125,7 @@ class CameraView(
     }
 
     private fun updateBadge() {
-        badge.text = (if (curCfg.isSd(total)) "SD" else "HD") + " · " + (if (curCfg.tcp) "TCP" else "UDP")
+        badge.text = (if (curCfg.isSd(total)) "SD" else "HD") + " · " + (if (curCfg.tcp) "TCP" else "UDP") + (if (curCfg.soft) " · SW" else "")
     }
 
     /** Camera de duas lentes: o quadro vem com 2 videos empilhados; cada TextureView mostra uma metade (16:9). */
@@ -184,7 +225,7 @@ class CameraView(
     private val watchdog = object : Runnable {
         override fun run() {
             if (running && client != null && System.currentTimeMillis() - lastFrameAt > 12_000) {
-                if (maybeFallbackToSd()) { reconnect("trocando para qualidade SD"); return }
+                if (maybeFallbackToSd(noImage = true)) { reconnect("sem imagem: trocando decoder/qualidade"); return }
                 reconnect("sem imagem"); return
             }
             h.postDelayed(this, 2000)

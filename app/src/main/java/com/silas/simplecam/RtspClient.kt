@@ -282,11 +282,13 @@ class RtspClient(
                 val mime = if (h265) MediaFormat.MIMETYPE_VIDEO_HEVC else MediaFormat.MIMETYPE_VIDEO_AVC
                 val f = MediaFormat.createVideoFormat(mime, 1920, 1080)
                 f.setInteger(MediaFormat.KEY_MAX_INPUT_SIZE, 1 shl 20)
+                // decoders antigos (ex.: Rockchip) exigem VPS/SPS/PPS no csd-0 ao criar; so em banda dava "PPS id out of range"
+                f.setByteBuffer("csd-0", java.nio.ByteBuffer.wrap(params))
                 if (android.os.Build.VERSION.SDK_INT >= 30) f.setInteger(MediaFormat.KEY_LOW_LATENCY, 1)
                 Log.i(T, "criando decoder $mime")
                 try {
                     // um decoder por surface (camera de duas lentes: cada metade tem a sua)
-                    for (s in surfaces) codecs += MediaCodec.createDecoderByType(mime).also { it.configure(f, s, null, 0); it.start() }
+                    for (s in surfaces) codecs += newDecoder(mime).also { it.configure(f, s, null, 0); it.start() }
                 } catch (e: Exception) {
                     release()
                     throw RtspException(RtspException.Kind.UNSUPPORTED, "decoder $mime indisponivel: ${e.message}")
@@ -295,6 +297,17 @@ class RtspClient(
             var ok = true
             for (c in codecs) if (!feedOne(c, au, ptsUs, key)) ok = false
             return ok
+        }
+
+        /** Decoder de hardware (padrao) ou, se cfg.soft, o de software do Android (limite 1280x720). */
+        private fun newDecoder(mime: String): MediaCodec {
+            if (cfg.soft) {
+                val name = android.media.MediaCodecList(android.media.MediaCodecList.REGULAR_CODECS).codecInfos.firstOrNull {
+                    !it.isEncoder && mime in it.supportedTypes && (it.name.startsWith("OMX.google.") || it.name.startsWith("c2.android."))
+                }?.name
+                if (name != null) { Log.i(T, "decoder por software: $name"); return MediaCodec.createByCodecName(name) }
+            }
+            return MediaCodec.createDecoderByType(mime)
         }
 
         private fun feedOne(c: MediaCodec, au: ByteArray, ptsUs: Long, key: Boolean): Boolean {
