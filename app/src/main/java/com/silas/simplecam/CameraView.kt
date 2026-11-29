@@ -124,8 +124,11 @@ class CameraView(
         if (cfg.showInfo) addView(badge, LayoutParams(-2, -2, Gravity.BOTTOM or Gravity.START).apply { setMargins(16, 0, 0, 12) })
     }
 
+    private var stats = "" // ex.: "perda 1.2% · desc 3" (pacotes RTP perdidos e quadros descartados nos ultimos 2 s)
+
     private fun updateBadge() {
-        badge.text = (if (curCfg.isSd(total)) "SD" else "HD") + " · " + (if (curCfg.tcp) "TCP" else "UDP") + (if (curCfg.soft) " · SW" else "")
+        badge.text = (if (curCfg.isSd(total)) "SD" else "HD") + " · " + (if (curCfg.tcp) "TCP" else "UDP") + (if (curCfg.soft) " · SW" else "") +
+            (if (stats.isNotEmpty()) " · $stats" else "")
     }
 
     /** Camera de duas lentes: o quadro vem com 2 videos empilhados; cada TextureView mostra uma metade (16:9). */
@@ -240,6 +243,7 @@ class CameraView(
 
     private fun connect() {
         lastFrameAt = System.currentTimeMillis()
+        stats = ""
         updateBadge()
         val me = object { var c: RtspClient? = null }
         me.c = RtspClient(
@@ -247,6 +251,7 @@ class CameraView(
             onFirstFrame = { h.post { if (client === me.c) { rendered = true; label.text = ""; delay = 6000L; onFail(false, "") } } },
             onFrame = { lastFrameAt = System.currentTimeMillis() },
             onError = { e -> h.post { if (client === me.c) handleError(e) } },
+            onStats = { s -> h.post { if (client === me.c) { stats = s; updateBadge() } } },
         )
         client = me.c
         me.c!!.start()

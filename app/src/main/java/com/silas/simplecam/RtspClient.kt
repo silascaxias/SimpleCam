@@ -27,7 +27,15 @@ class RtspClient(
     private val onFirstFrame: () -> Unit,
     private val onFrame: () -> Unit,
     private val onError: (Throwable) -> Unit,
+    private val onStats: (String) -> Unit = {},
 ) {
+    private companion object { const val MAX_QUEUE = 40 } // ~2 s de quadros a 20 fps
+
+    // estatisticas da janela atual (mostradas no indicador de qualidade)
+    private var statRecv = 0
+    private var statLost = 0
+    private var statDropped = 0
+
     @Volatile private var running = false
     private var control: Socket? = null
     private var rtp: DatagramSocket? = null
@@ -192,10 +200,11 @@ class RtspClient(
         val depack = NalDepacketizer(h265)
         val buf = ByteArray(2048); val pkt = DatagramPacket(buf, buf.size)
         var npk = 0; val pending = ArrayList<ByteArray>(); val nals = ArrayList<ByteArray>(); var curTs = -1L; var lastSeq = -1; var broken = false; var needKey = true
-        var lastPacket = System.currentTimeMillis(); var lastKeepAlive = lastPacket
+        var lastPacket = System.currentTimeMillis(); var lastKeepAlive = lastPacket; var lastStats = lastPacket
         try {
             while (running) {
                 val now = System.currentTimeMillis()
+                if (now - lastStats >= 2000) { reportStats(); lastStats = now }
                 if (now - lastKeepAlive > 20_000) { // mantem a sessao viva
                     runCatching {
                         val auth = challenge?.let { "Authorization: ${RtspAuth.authorization(it, cfg.user, cfg.password, "OPTIONS", base, ++ncount)}\r\n" } ?: ""
@@ -225,7 +234,11 @@ class RtspClient(
                 if (buf[0].toInt() and 0x20 != 0) payloadLen -= buf[len - 1].toInt() and 0xff
                 if (payloadLen <= 0) continue
 
-                if (lastSeq >= 0 && seq != (lastSeq + 1) and 0xffff) { broken = true; depack.reset() }
+                statRecv++
+                if (lastSeq >= 0 && seq != (lastSeq + 1) and 0xffff) {
+                    statLost += minOf((seq - lastSeq - 1) and 0xffff, 1000) // pacote fora de ordem nao vira "65 mil perdidos"
+                    broken = true; depack.reset()
+                }
                 lastSeq = seq
                 if (curTs >= 0 && ts != curTs) { // novo quadro: entrega o anterior
                     needKey = flush(dec, nals, curTs, broken, needKey, h265); nals.clear(); broken = false
@@ -237,6 +250,15 @@ class RtspClient(
                 }
             }
         } finally { dec.release() }
+    }
+
+    private fun reportStats() {
+        val total = statRecv + statLost
+        val pct = if (total > 0) statLost * 100f / total else 0f
+        val msg = "perda ${"%.1f".format(pct)}% · desc $statDropped"
+        Log.i(T, "stats (2s): pacotes=$statRecv perdidos=$statLost quadros descartados=$statDropped")
+        statRecv = 0; statLost = 0; statDropped = 0
+        onStats(msg)
     }
 
     private fun drainControl() {
@@ -259,44 +281,77 @@ class RtspClient(
     }
 
     /** Entrega um quadro; devolve o novo estado de "aguardando keyframe". */
-    private fun flush(dec: Decoder, nals: List<ByteArray>, ts: Long, broken: Boolean, needKey: Boolean, h265: Boolean): Boolean {
-        if (nals.isEmpty()) return needKey
+    private fun flush(dec: Decoder, nals: List<ByteArray>, ts: Long, broken: Boolean, needKey0: Boolean, h265: Boolean): Boolean {
+        if (nals.isEmpty()) return needKey0
+        val needKey = needKey0 || dec.takeResync() // o decoder pode ter perdido quadros: tambem exige keyframe
         if (nfl++ < 5) Log.i(T, "AU nals=${nals.map { Nal.type(it, h265) }} broken=$broken needKey=$needKey")
         val key = nals.any { Nal.isKey(Nal.type(it, h265), h265) }
-        if (broken) return true // perda de pacote: descarta e espera o proximo keyframe
-        if (needKey && !key) return true
+        if (broken) { statDropped++; return true } // perda de pacote: descarta e espera o proximo keyframe
+        if (needKey && !key) { statDropped++; return true }
         val params = nals.filter { Nal.isParam(Nal.type(it, h265), h265) }
-        val ok = dec.feed(Nal.annexB(nals), ts * 1_000_000L / 90_000L, key, if (params.isEmpty()) null else Nal.annexB(params))
+        val ok = dec.offer(Nal.annexB(nals), ts * 1_000_000L / 90_000L, key, if (params.isEmpty()) null else Nal.annexB(params))
+        if (!ok) statDropped++
         return !ok
     }
 
     // ---------------- decodificador ----------------
+    /**
+     * A thread de rede so enfileira os quadros; uma thread propria alimenta o MediaCodec e esvazia a saida.
+     * Antes o decoder rodava na thread de rede: se ele demorava mais de 20 ms para liberar um buffer de entrada, o quadro
+     * era descartado e tudo era ignorado ate o proximo keyframe (a imagem andava de ~3 em 3 s), e o socket UDP enchia.
+     */
     private inner class Decoder(private val h265: Boolean) {
-        private val codecs = ArrayList<MediaCodec>()
-        private var first = true
-        private val info = MediaCodec.BufferInfo()
+        private class Au(val data: ByteArray, val ptsUs: Long, val key: Boolean, val params: ByteArray?)
 
-        fun feed(au: ByteArray, ptsUs: Long, key: Boolean, params: ByteArray?): Boolean {
+        private val codecs = ArrayList<MediaCodec>()
+        private val queue = java.util.concurrent.LinkedBlockingQueue<Au>(MAX_QUEUE)
+        private val info = MediaCodec.BufferInfo()
+        private var first = true
+        private val resync = java.util.concurrent.atomic.AtomicBoolean(false)
+        @Volatile private var alive = true
+        private val pump = Thread({ pumpLoop() }, "dec-${cfg.name}").also { it.start() }
+
+        /** Enfileira o quadro. Falso se a fila estourou (decoder nao acompanha): limpa a fila e pede novo keyframe. */
+        fun offer(au: ByteArray, ptsUs: Long, key: Boolean, params: ByteArray?): Boolean {
+            if (queue.offer(Au(au, ptsUs, key, params))) return true
+            queue.clear(); resync.set(true)
+            return false
+        }
+
+        /** True (uma vez) se o decoder descartou quadros e a rede deve esperar o proximo keyframe. */
+        fun takeResync(): Boolean = resync.getAndSet(false)
+
+        private fun pumpLoop() {
+            try {
+                while (alive) {
+                    val au = queue.poll(30, java.util.concurrent.TimeUnit.MILLISECONDS)
+                    if (au != null) feed(au)
+                    for (c in codecs) drain(c)
+                }
+            } catch (e: Throwable) {
+                if (alive && running) onError(e)
+            }
+        }
+
+        private fun feed(a: Au) {
             if (codecs.isEmpty()) {
-                if (!key || params == null) return false // espera um keyframe com VPS/SPS/PPS
+                if (!a.key || a.params == null) { resync.set(true); return } // espera um keyframe com VPS/SPS/PPS
                 val mime = if (h265) MediaFormat.MIMETYPE_VIDEO_HEVC else MediaFormat.MIMETYPE_VIDEO_AVC
                 val f = MediaFormat.createVideoFormat(mime, 1920, 1080)
                 f.setInteger(MediaFormat.KEY_MAX_INPUT_SIZE, 1 shl 20)
                 // decoders antigos (ex.: Rockchip) exigem VPS/SPS/PPS no csd-0 ao criar; so em banda dava "PPS id out of range"
-                f.setByteBuffer("csd-0", java.nio.ByteBuffer.wrap(params))
+                f.setByteBuffer("csd-0", java.nio.ByteBuffer.wrap(a.params))
                 if (android.os.Build.VERSION.SDK_INT >= 30) f.setInteger(MediaFormat.KEY_LOW_LATENCY, 1)
                 Log.i(T, "criando decoder $mime")
                 try {
                     // um decoder por surface (camera de duas lentes: cada metade tem a sua)
                     for (s in surfaces) codecs += newDecoder(mime).also { it.configure(f, s, null, 0); it.start() }
                 } catch (e: Exception) {
-                    release()
+                    releaseCodecs()
                     throw RtspException(RtspException.Kind.UNSUPPORTED, "decoder $mime indisponivel: ${e.message}")
                 }
             }
-            var ok = true
-            for (c in codecs) if (!feedOne(c, au, ptsUs, key)) ok = false
-            return ok
+            for (c in codecs) if (!feedOne(c, a)) resync.set(true)
         }
 
         /** Decoder de hardware (padrao) ou, se cfg.soft, o de software do Android (limite 1280x720). */
@@ -310,13 +365,23 @@ class RtspClient(
             return MediaCodec.createDecoderByType(mime)
         }
 
-        private fun feedOne(c: MediaCodec, au: ByteArray, ptsUs: Long, key: Boolean): Boolean {
-            val idx = c.dequeueInputBuffer(20_000)
+        private fun feedOne(c: MediaCodec, a: Au): Boolean {
+            // espera ate ~100 ms por um buffer de entrada, esvaziando a saida enquanto isso (ela pode estar segurando os buffers)
+            var idx = -1
+            var tries = 0
+            while (idx < 0 && alive && tries++ < 10) {
+                idx = c.dequeueInputBuffer(10_000)
+                if (idx < 0) drain(c)
+            }
             if (idx < 0) return false
             val ib = c.getInputBuffer(idx) ?: return false
-            if (au.size > ib.capacity()) { c.queueInputBuffer(idx, 0, 0, ptsUs, 0); return false }
-            ib.clear(); ib.put(au)
-            c.queueInputBuffer(idx, 0, au.size, ptsUs, if (key) MediaCodec.BUFFER_FLAG_KEY_FRAME else 0)
+            if (a.data.size > ib.capacity()) { c.queueInputBuffer(idx, 0, 0, a.ptsUs, 0); return false }
+            ib.clear(); ib.put(a.data)
+            c.queueInputBuffer(idx, 0, a.data.size, a.ptsUs, if (a.key) MediaCodec.BUFFER_FLAG_KEY_FRAME else 0)
+            return true
+        }
+
+        private fun drain(c: MediaCodec) {
             while (true) {
                 val o = c.dequeueOutputBuffer(info, 0)
                 if (o >= 0) {
@@ -324,11 +389,17 @@ class RtspClient(
                     if (first) { first = false; onFirstFrame() }
                     onFrame()
                 } else if (o == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED || o == MediaCodec.INFO_OUTPUT_BUFFERS_CHANGED) continue
-                else break
+                else return
             }
-            return true
         }
 
-        fun release() { codecs.forEach { runCatching { it.stop() }; runCatching { it.release() } }; codecs.clear() }
+        private fun releaseCodecs() { codecs.forEach { runCatching { it.stop() }; runCatching { it.release() } }; codecs.clear() }
+
+        /** Para a thread do decoder e libera os codecs (a Surface so pode ser reusada depois disso). */
+        fun release() {
+            alive = false
+            if (Thread.currentThread() !== pump) runCatching { pump.join(1500) }
+            releaseCodecs()
+        }
     }
 }
