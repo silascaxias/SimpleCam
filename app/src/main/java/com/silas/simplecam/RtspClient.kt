@@ -12,6 +12,9 @@ import java.net.InetSocketAddress
 import java.net.Socket
 import java.net.SocketTimeoutException
 
+/** Um quadro (access unit) pronto para o decoder. */
+private class Au(val data: ByteArray, val ptsUs: Long, val key: Boolean, val params: ByteArray?)
+
 class RtspException(val kind: Kind, msg: String) : Exception(msg) {
     enum class Kind { AUTH, UNSUPPORTED, NETWORK }
 }
@@ -301,8 +304,6 @@ class RtspClient(
      * era descartado e tudo era ignorado ate o proximo keyframe (a imagem andava de ~3 em 3 s), e o socket UDP enchia.
      */
     private inner class Decoder(private val h265: Boolean) {
-        private class Au(val data: ByteArray, val ptsUs: Long, val key: Boolean, val params: ByteArray?)
-
         private val codecs = ArrayList<MediaCodec>()
         private val queue = java.util.concurrent.LinkedBlockingQueue<Au>(MAX_QUEUE)
         private val info = MediaCodec.BufferInfo()
