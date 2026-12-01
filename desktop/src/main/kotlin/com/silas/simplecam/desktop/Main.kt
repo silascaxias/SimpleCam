@@ -7,6 +7,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.dp
@@ -73,7 +74,8 @@ private val CORNERS = listOf("top-left" to "Canto superior esquerdo", "top-right
 @Composable
 private fun ApplicationScope.CameraWindow(platform: DesktopPlatform, cams: List<CameraCfg>, onSettings: () -> Unit) {
     val engines = remember(cams) { cams.map { DesktopCameraEngine(it, cams.size, platform) } }
-    var modes by remember { mutableStateOf(listOf<Int>()) }
+    // modo de exibicao de cada camera, ja lido das preferencias: a janela nasce com a proporcao certa
+    var modes by remember { mutableStateOf(cams.map { platform.pref("dualMode_${it.ip}")?.toIntOrNull() ?: 1 }) }
     var cycleTick by remember { mutableStateOf(0) }
     var opacity by remember { mutableStateOf(platform.pref("win.opacity")?.toFloatOrNull() ?: 1f) }
     var clickThrough by remember { mutableStateOf(platform.pref("win.clickthrough") == "1") }
@@ -117,6 +119,11 @@ private fun ApplicationScope.CameraWindow(platform: DesktopPlatform, cams: List<
             val cx = win.x + win.width / 2; val cy = win.y + win.height / 2
             return (if (cy < b.y + b.height / 2) "top" else "bottom") + "-" + (if (cx < b.x + b.width / 2) "left" else "right")
         }
+
+        // o listener do mouse e criado uma vez so: sem isto ele guardaria a proporcao do 1o modo para sempre
+        // e a janela ficaria maior que o video depois de trocar o modo (ou de redimensionar com a borda)
+        val aspectNow by rememberUpdatedState(aspect)
+        val applyNow by rememberUpdatedState<() -> Unit>({ applyBounds() })
 
         LaunchedEffect(width, aspect, corner) { applyBounds() }
         LaunchedEffect(opacity) { runCatching { win.opacity = opacity } }
@@ -179,18 +186,18 @@ private fun ApplicationScope.CameraWindow(platform: DesktopPlatform, cams: List<
                             var w = when {
                                 "r" in edge -> gp.x - g0.x
                                 "l" in edge -> g0.x + g0.width - gp.x
-                                "b" in edge -> ((gp.y - g0.y) * aspect).roundToInt()
-                                else -> ((g0.y + g0.height - gp.y) * aspect).roundToInt()
+                                "b" in edge -> ((gp.y - g0.y) * aspectNow).roundToInt()
+                                else -> ((g0.y + g0.height - gp.y) * aspectNow).roundToInt()
                             }
                             w = w.coerceIn(160, 3200)
-                            val h = (w / aspect).roundToInt()
+                            val h = (w / aspectNow).roundToInt()
                             win.setBounds(if ("l" in edge) g0.x + g0.width - w else g0.x, if ("t" in edge) g0.y + g0.height - h else g0.y, w, h)
                             width = w
                         } else drag?.let { d -> win.setLocation(gp.x - d.x, gp.y - d.y) }
                     }
                     MouseEvent.MOUSE_RELEASED -> {
                         if (ev.isPopupTrigger) { menu(ev); return@AWTEventListener }
-                        if (rs != null || drag != null) { rs = null; drag = null; corner = nearestCorner(); save(); applyBounds() }
+                        if (rs != null || drag != null) { rs = null; drag = null; corner = nearestCorner(); save(); applyNow() }
                     }
                     MouseEvent.MOUSE_MOVED -> {
                         val shapes = mapOf("l" to Cursor.W_RESIZE_CURSOR, "r" to Cursor.E_RESIZE_CURSOR, "t" to Cursor.N_RESIZE_CURSOR,
