@@ -18,6 +18,8 @@ class MainActivity : Activity() {
     private var views = listOf<CameraView>()
     private var wifiLock: WifiManager.WifiLock? = null
     private var wakeLock: PowerManager.WakeLock? = null
+    private var muted = true // o som sempre comeca desligado
+    private lateinit var muteBtn: android.widget.ImageView
 
     override fun onCreate(b: Bundle?) {
         super.onCreate(b)
@@ -34,11 +36,33 @@ class MainActivity : Activity() {
             alpha = 0.75f; isFocusable = true; contentDescription = "Configurações"
             setOnClickListener { openSetup() }
         }
+        muteBtn = android.widget.ImageView(this).apply {
+            val p = (10 * d).toInt(); setPadding(p, p, p, p)
+            background = android.graphics.drawable.GradientDrawable().apply {
+                shape = android.graphics.drawable.GradientDrawable.OVAL; setColor(0x80000000.toInt())
+            }
+            alpha = 0.75f; isFocusable = true
+            setOnClickListener { setMuted(!muted) }
+        }
+        updateMuteIcon()
         val frame = android.widget.FrameLayout(this)
         frame.addView(root, android.widget.FrameLayout.LayoutParams(-1, -1))
         frame.addView(gear, android.widget.FrameLayout.LayoutParams((44 * d).toInt(), (44 * d).toInt(),
             android.view.Gravity.TOP or android.view.Gravity.END).apply { setMargins(0, (16 * d).toInt(), (16 * d).toInt(), 0) })
+        frame.addView(muteBtn, android.widget.FrameLayout.LayoutParams((44 * d).toInt(), (44 * d).toInt(),
+            android.view.Gravity.TOP or android.view.Gravity.END).apply { setMargins(0, (16 * d).toInt(), (68 * d).toInt(), 0) })
         setContentView(frame)
+    }
+
+    private fun updateMuteIcon() {
+        muteBtn.setImageResource(if (muted) R.drawable.ic_volume_off else R.drawable.ic_volume_up)
+        muteBtn.contentDescription = if (muted) "Ligar o som" else "Desligar o som"
+    }
+
+    private fun setMuted(m: Boolean) {
+        muted = m
+        views.forEach { it.setMuted(m) }
+        updateMuteIcon()
     }
 
     /** Orientacao da tela da camera conforme o "Modo paisagem" da configuracao (marcado = horizontal, senao vertical). */
@@ -56,6 +80,7 @@ class MainActivity : Activity() {
         wifiLock = wm.createWifiLock(WifiManager.WIFI_MODE_FULL_HIGH_PERF, "simplecam").apply { acquire() }
         wakeLock = (getSystemService(Context.POWER_SERVICE) as PowerManager)
             .newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "simplecam:play").apply { acquire() }
+        muted = true; updateMuteIcon() // ao abrir (ou voltar da configuracao) o som comeca desligado
         build()
     }
 

@@ -31,6 +31,7 @@ class RtspClient(
     private val onFrame: () -> Unit,
     private val onError: (Throwable) -> Unit,
     private val onStats: (String) -> Unit = {},
+    private val audio: AudioPlayer? = null,
 ) {
     private companion object { const val MAX_QUEUE = 40 } // ~2 s de quadros a 20 fps
 
@@ -42,6 +43,9 @@ class RtspClient(
     @Volatile private var running = false
     private var control: Socket? = null
     private var rtp: DatagramSocket? = null
+    private var audioRtp: DatagramSocket? = null
+    private var audioInfo: SdpAudio? = null
+    private var lastCh = 0 // canal do ultimo pacote lido no TCP intercalado (0 = video, 2 = audio)
     private var thread: Thread? = null
 
     fun start() {
@@ -71,7 +75,7 @@ class RtspClient(
 
 
     private fun cleanup() {
-        runCatching { control?.close() }; runCatching { rtp?.close() }
+        runCatching { control?.close() }; runCatching { rtp?.close() }; runCatching { audioRtp?.close() }
     }
 
     // ---------------- RTSP control ----------------
@@ -164,11 +168,56 @@ class RtspClient(
         if (setup.code != 200) throw RtspException(RtspException.Kind.NETWORK, "SETUP ${if (tcp) "(TCP) " else ""}respondeu ${setup.code}")
         Log.i(T, "SETUP ok transport=${setup.headers["transport"]}")
         session = setup.headers["session"]?.substringBefore(';')?.trim()
+        setupAudio(d.headers["content-base"] ?: base, d.body, tcp)
         val play = send("PLAY", base, "Range: npt=0.000-")
         if (play.code != 200) throw RtspException(RtspException.Kind.NETWORK, "PLAY respondeu ${play.code}")
 
         Log.i(T, "PLAY ok, aguardando RTP (${if (tcp) "TCP" else "UDP porta $port"})")
+        startAudioThread()
         receive(sock, video.h265, base)
+    }
+
+    /** Prepara a faixa de audio (se a camera tiver). Falha aqui nunca derruba o video. */
+    private fun setupAudio(contentBase: String, sdp: String, tcp: Boolean) {
+        val player = audio ?: return
+        val info = Sdp.parseAudio(sdp) ?: return Unit.also { Log.i(T, "camera sem audio no SDP") }
+        try {
+            val url = Sdp.resolve(contentBase, info.control)
+            val sock = if (tcp) null else openRtpSocket()
+            val transport = if (tcp) "RTP/AVP/TCP;unicast;interleaved=2-3"
+            else "RTP/AVP;unicast;client_port=${sock!!.localPort}-${sock.localPort + 1}"
+            val r = send("SETUP", url, "Transport: $transport")
+            if (r.code != 200) { runCatching { sock?.close() }; Log.w(T, "SETUP do audio respondeu ${r.code}: sem audio"); return }
+            player.configure(info.rate)
+            audioRtp = sock; audioInfo = info
+            Log.i(T, "audio ${if (info.alaw) "PCMA" else "PCMU"} ${info.rate} Hz (${if (tcp) "TCP" else "UDP"})")
+        } catch (e: RtspException) {
+            if (e.kind == RtspException.Kind.AUTH) throw e
+            Log.w(T, "audio indisponivel: ${e.message}")
+        } catch (e: Exception) {
+            Log.w(T, "audio indisponivel: ${e.message}")
+        }
+    }
+
+    /** Pacote RTP de audio (G.711): tira o cabecalho e entrega ao player (descarta se estiver mudo). */
+    private fun handleAudio(buf: ByteArray, len: Int) {
+        val info = audioInfo ?: return
+        if (len < 13 || ((buf[0].toInt() and 0xff) shr 6) != 2) return
+        var off = 12 + (buf[0].toInt() and 0x0f) * 4
+        if (buf[0].toInt() and 0x10 != 0 && off + 4 <= len) off += 4 + 4 * (((buf[off + 2].toInt() and 0xff) shl 8) or (buf[off + 3].toInt() and 0xff))
+        val n = len - off
+        if (n > 0) audio?.push(buf, off, n, info.alaw)
+    }
+
+    private fun startAudioThread() {
+        val sock = audioRtp ?: return // em TCP o audio chega junto, pelo mesmo socket
+        Thread({
+            val b = ByteArray(2048); val p = DatagramPacket(b, b.size)
+            while (running) {
+                try { sock.receive(p) } catch (_: SocketTimeoutException) { continue } catch (_: Exception) { break }
+                handleAudio(b, p.length)
+            }
+        }, "rtsp-audio").also { it.isDaemon = true; it.start() }
     }
 
     /** Le um pacote do TCP intercalado ('$' canal tamanho dados). Devolve o tamanho do RTP, ou 0 se nao for video. */
@@ -184,7 +233,8 @@ class RtspClient(
         while (got < n) { val r = i.read(buf, got, n - got); if (r < 0) throw RtspException(RtspException.Kind.NETWORK, "conexao encerrada pela camera"); got += r }
         var skip = l - n
         while (skip > 0) { val r = i.read(buf, 0, minOf(skip, buf.size)); if (r < 0) break; skip -= r }
-        return if (ch == 0) n else 0
+        lastCh = ch
+        return if (ch == 0 || ch == 2) n else 0
     }
 
     private fun openRtpSocket(): DatagramSocket {
@@ -224,6 +274,7 @@ class RtspClient(
                     continue
                 }
                 if (len == 0) continue
+                if (tcpIn != null && lastCh == 2) { handleAudio(buf, len); continue } // audio intercalado no TCP
                 if (npk++ == 0) Log.i(T, "primeiro pacote RTP len=$len")
                 lastPacket = System.currentTimeMillis()
                 if (len < 13 || ((buf[0].toInt() and 0xff) shr 6) != 2) continue

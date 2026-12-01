@@ -81,6 +81,8 @@ object Nal {
     }
 }
 
+data class SdpAudio(val alaw: Boolean, val rate: Int, val control: String?)
+
 data class SdpVideo(val h265: Boolean, val codec: String, val control: String?)
 
 object Sdp {
@@ -96,6 +98,24 @@ object Sdp {
         }
         val c = codec ?: return null
         return SdpVideo(h265 = c == "H265" || c == "HEVC", codec = c, control = control)
+    }
+
+    /** Midia de audio G.711 (PCMA/PCMU), se houver. A camera anuncia "PCMA/16000" (A-law a 16 kHz, mono). */
+    fun parseAudio(sdp: String): SdpAudio? {
+        var inAudio = false; var codec: String? = null; var rate = 8000; var control: String? = null
+        for (raw in sdp.lines()) {
+            val l = raw.trim()
+            if (l.startsWith("m=")) { if (inAudio) break; inAudio = l.startsWith("m=audio"); continue }
+            if (!inAudio) continue
+            if (l.startsWith("a=rtpmap:")) {
+                val enc = l.substringAfter(' ').split('/')
+                codec = enc[0].uppercase(); rate = enc.getOrNull(1)?.toIntOrNull() ?: 8000
+            }
+            if (l.startsWith("a=control:")) control = l.substringAfter("a=control:")
+        }
+        val c = codec ?: return null
+        if (c != "PCMA" && c != "PCMU") return null
+        return SdpAudio(alaw = c == "PCMA", rate = rate, control = control)
     }
 
     fun resolve(base: String, control: String?): String = when {
