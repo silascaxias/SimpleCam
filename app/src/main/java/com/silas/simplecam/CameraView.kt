@@ -126,7 +126,10 @@ class CameraView(
         if (cfg.showInfo) addView(badge, LayoutParams(-2, -2, Gravity.BOTTOM or Gravity.START).apply { setMargins(16, 0, 0, 12) })
     }
 
+    private var stats = "" // ex.: "perda 1.2% · desc 3" (pacotes RTP perdidos e quadros descartados nos ultimos 2 s)
+
     private fun updateBadge() {
+        // so SD ou HD (pedido do usuario); `stats` continua sendo calculado para diagnostico mas nao aparece
         badge.text = if (curCfg.isSd(total)) "SD" else "HD"
     }
 
@@ -242,6 +245,7 @@ class CameraView(
 
     private fun connect() {
         lastFrameAt = System.currentTimeMillis()
+        stats = ""
         updateBadge()
         val me = object { var c: RtspClient? = null }
         me.c = RtspClient(
@@ -249,6 +253,7 @@ class CameraView(
             onFirstFrame = { h.post { if (client === me.c) { rendered = true; switching = false; transportFails = 0; label.text = ""; delay = 6000L; onFail(false, "") } } },
             onFrame = { lastFrameAt = System.currentTimeMillis() },
             onError = { e -> h.post { if (client === me.c) handleError(e) } },
+            onStats = { s -> h.post { if (client === me.c) { stats = s; updateBadge() } } },
         )
         client = me.c
         me.c!!.start()
