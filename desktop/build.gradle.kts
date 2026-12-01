@@ -36,6 +36,8 @@ dependencies {
 compose.desktop {
     application {
         mainClass = "com.silas.simplecam.desktop.MainKt"
+        // o jpackage precisa de um JDK completo (o JBR do Android Studio nao traz): COMPOSE_JAVA_HOME ou o JDK que roda o Gradle
+        javaHome = System.getenv("COMPOSE_JAVA_HOME") ?: System.getProperty("java.home")
         jvmArgs += listOf("-Dsimplecam.password=" + localProps.getProperty("camera.password", ""))
         nativeDistributions {
             targetFormats(TargetFormat.Msi, TargetFormat.Exe)

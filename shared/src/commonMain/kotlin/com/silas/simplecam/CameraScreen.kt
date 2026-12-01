@@ -51,6 +51,10 @@ fun CameraScreen(
     modifier: Modifier = Modifier,
     defaultMode: Int = -1,
     showGear: Boolean = true,
+    tapToCycle: Boolean = true,            // toque no meio troca o modo (no PC o clique duplo e outra coisa)
+    cycleTick: Int = 0,                    // incrementar pede para trocar o modo (menu do PC)
+    onModesChange: (List<Int>) -> Unit = {},
+    iconSize: androidx.compose.ui.unit.Dp = 44.dp,
 ) {
     var muted by remember { mutableStateOf(true) } // o som sempre comeca desligado
     val modes = remember(cameras) {
@@ -69,6 +73,9 @@ fun CameraScreen(
             platform.setPref("dualMode_${cameras[i].ip}", modes[i].toString())
         }
     }
+
+    LaunchedEffect(modes.toList()) { onModesChange(modes.toList()) }
+    LaunchedEffect(cycleTick) { if (cycleTick > 0) cycleModes() }
 
     val focus = remember { FocusRequester() }
     LaunchedEffect(Unit) { runCatching { focus.requestFocus() } }
@@ -92,7 +99,7 @@ fun CameraScreen(
             .focusable()
             .pointerInput(Unit) {
             detectTapGestures { p ->
-                if (p.x > size.width * 0.25f && p.x < size.width * 0.75f && p.y > size.height * 0.25f && p.y < size.height * 0.75f) cycleModes()
+                if (tapToCycle && p.x > size.width * 0.25f && p.x < size.width * 0.75f && p.y > size.height * 0.25f && p.y < size.height * 0.75f) cycleModes()
             }
         },
     ) {
@@ -118,9 +125,9 @@ fun CameraScreen(
             if (anyAudioOption) {
                 IconDot(if (muted) Icons.volumeOff else Icons.volumeUp, if (muted) "Ligar o som" else "Desligar o som", {
                     muted = !muted; engines.forEach { it.setMuted(muted) }
-                }, Modifier.padding(end = 8.dp).alpha(0.75f))
+                }, Modifier.padding(end = 8.dp).alpha(0.75f), iconSize)
             }
-            if (showGear) IconDot(Icons.gear, "Configurações", onSettings, Modifier.alpha(0.75f))
+            if (showGear) IconDot(Icons.gear, "Configurações", onSettings, Modifier.alpha(0.75f), iconSize)
         }
         if (showInfo) {
             val badge = uis.firstOrNull()?.badge ?: ""

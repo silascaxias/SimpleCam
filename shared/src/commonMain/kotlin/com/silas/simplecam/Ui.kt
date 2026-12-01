@@ -78,11 +78,11 @@ fun Pressable(
 
 /** Botao redondo translucido (engrenagem, volume): so o icone, como no camcanto. */
 @Composable
-fun IconDot(icon: ImageVector, description: String, onClick: () -> Unit, modifier: Modifier = Modifier) {
+fun IconDot(icon: ImageVector, description: String, onClick: () -> Unit, modifier: Modifier = Modifier, size: androidx.compose.ui.unit.Dp = 44.dp) {
     var focused by remember { mutableStateOf(false) }
     Box(
         modifier
-            .size(44.dp)
+            .size(size)
             .clip(androidx.compose.foundation.shape.CircleShape)
             .background(Color(0x80000000))
             .border(if (focused) 3.dp else 0.dp, Color.White, androidx.compose.foundation.shape.CircleShape)
@@ -90,7 +90,7 @@ fun IconDot(icon: ImageVector, description: String, onClick: () -> Unit, modifie
             .clickable(onClick = onClick),
         contentAlignment = Alignment.Center,
     ) {
-        androidx.compose.foundation.Image(rememberVectorPainter(icon), description, Modifier.size(24.dp))
+        androidx.compose.foundation.Image(rememberVectorPainter(icon), description, Modifier.size(size * 0.55f))
     }
 }
 
