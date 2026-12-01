@@ -48,6 +48,8 @@ object Icons {
             PathParser().parsePathString(d).toNodes(), fill = SolidColor(color),
         ).build()
 
+    private const val CAMERA = "M17,10.5V7c0,-0.55 -0.45,-1 -1,-1H4c-0.55,0 -1,0.45 -1,1v10c0,0.55 0.45,1 1,1h12c0.55,0 1,-0.45 1,-1v-3.5l4,4v-11l-4,4z"
+    val camera = make("camera", CAMERA, androidx.compose.ui.graphics.Color(0xFF3B82F6))
     val gear = make("gear", GEAR)
     val power = make("power", POWER, DANGER)
     val volumeUp = make("volumeUp", VOLUME_UP)
