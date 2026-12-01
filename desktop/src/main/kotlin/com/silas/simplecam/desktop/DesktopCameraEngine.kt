@@ -93,6 +93,13 @@ class DesktopCameraEngine(
                             // sem o quadro-chave de referencia o decodificador mostra cinza com so o que se mexeu: espera o 1o
                             if (needKey) { if (!f.keyFrame) continue; needKey = false }
                             val img = conv.convert(f) ?: continue
+                            // perda de pacote: o decoder perde a referencia e mostra cinza so com o que se mexeu.
+                            // Descarta, segura a ultima imagem boa e espera o proximo quadro-chave.
+                            if (isGarbage(img)) {
+                                if (!needKey) log("[${cfg.ip}] quadro cinza descartado; aguardando quadro-chave")
+                                needKey = true
+                                continue
+                            }
                             frame.value = img.toComposeImageBitmap()
                             if (!gotFrame) { gotFrame = true; wait = 3000L; transportFails = 0; setUi("", rendered = true) }
                         } else if (f.samples != null && cfg.audio && !muted) playAudio(f)
@@ -104,6 +111,7 @@ class DesktopCameraEngine(
                     transportFails = 0; tcp = !tcp
                     platform.setPref("tcp_${cfg.ip}", if (tcp) "1" else "0")
                 }
+                log("[${cfg.ip}] reconectando: $msg")
                 setUi(if (cfg.showReason) "reconectando…\n$msg" else "reconectando…")
             }
             if (!running) break
@@ -112,6 +120,36 @@ class DesktopCameraEngine(
                 while (left > 0 && running && !restart) { Thread.sleep(200); left -= 200 }
                 wait = minOf(wait + 3000, 15000)
             }
+        }
+    }
+
+    /** Quadro quase todo cinza-medio (128): decodificado sem referencia. Amostra ~2000 pontos. */
+    private fun isGarbage(img: java.awt.image.BufferedImage): Boolean {
+        val w = img.width; val h = img.height
+        val data = (img.raster.dataBuffer as? java.awt.image.DataBufferByte)?.data ?: return false
+        if (data.size < w * h * 3) return false
+        val stepX = maxOf(1, w / 48); val stepY = maxOf(1, h / 40)
+        var n = 0; var near = 0
+        var y = 0
+        while (y < h) {
+            var x = 0
+            while (x < w) {
+                val i = (y * w + x) * 3
+                val b = data[i].toInt() and 0xff; val g = data[i + 1].toInt() and 0xff; val r = data[i + 2].toInt() and 0xff
+                n++
+                if (Math.abs(b - 128) < 14 && Math.abs(g - 128) < 14 && Math.abs(r - 128) < 14) near++
+                x += stepX
+            }
+            y += stepY
+        }
+        return n > 0 && near * 100 / n > 85
+    }
+
+    private fun log(msg: String) {
+        runCatching {
+            val f = java.io.File(System.getProperty("user.home"), ".simplecam/log.txt")
+            if (f.exists() && f.length() > 512 * 1024) f.delete()
+            f.appendText(java.time.LocalTime.now().withNano(0).toString() + " " + msg + "\n")
         }
     }
 
