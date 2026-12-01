@@ -3,7 +3,7 @@ name: Build APK
 on:
   workflow_dispatch:
   push:
-    branches: ['fix/**']
+    branches: ['main', 'fix/**']
 
 jobs:
   build:
@@ -15,6 +15,13 @@ jobs:
           distribution: temurin
           java-version: '17'
       - uses: gradle/actions/setup-gradle@v4
+      # Mesma chave de debug dos builds locais (guardada como segredo do repositorio), para que o APK do
+      # GitHub e o do PC se instalem um por cima do outro sem desinstalar. Sem o segredo usa a chave padrao do runner.
+      - name: Chave de assinatura unica
+        env:
+          KS: ${{ secrets.DEBUG_KEYSTORE_B64 }}
+        run: |
+          if [ -n "$KS" ]; then mkdir -p ~/.android && echo "$KS" | base64 -d > ~/.android/debug.keystore; fi
       - name: Testes unitarios
         run: chmod +x gradlew && ./gradlew --no-daemon testDebugUnitTest
       - name: "Gerar APK (debug, ja assinado - instala direto)"

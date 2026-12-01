@@ -17,6 +17,7 @@ data class CameraCfg(
     val soft: Boolean = false, // decodificador por software (so cabe no SD): plano B quando o de hardware nao entrega imagem
     val showInfo: Boolean = false, // opcao: mostra a qualidade em uso (HD/SD) num canto
     val showReason: Boolean = true, // opcao: mostra o motivo tecnico da falha na tela
+    val audio: Boolean = false, // opcao: som ligado (icone de volume na tela e audio da camera); desligado = so video
 ) {
     fun isSd(total: Int) = when (quality.lowercase()) { "sd" -> true; "hd" -> false; else -> total > 1 }
 
@@ -66,6 +67,7 @@ object Config {
                 split = o.optBoolean("split", true),
                 showInfo = opt?.optBoolean("info", false) ?: false,
                 showReason = opt?.optBoolean("reason", true) ?: true,
+                audio = opt?.optBoolean("audio", false) ?: false,
             )
         }.take(4)
     }

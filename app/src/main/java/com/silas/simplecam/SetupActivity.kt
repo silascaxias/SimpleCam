@@ -38,6 +38,7 @@ class SetupActivity : Activity() {
     // opcoes avancadas (card "Opcoes")
     private var optInfo = false
     private var optReason = true
+    private var optAudio = false
     private lateinit var list: LinearLayout
     private lateinit var status: TextView
     private lateinit var bar: ProgressBar
@@ -85,7 +86,7 @@ class SetupActivity : Activity() {
         val old = try { Config.parse(MainActivity.readConfig(this) ?: "") } catch (e: Exception) { emptyList() }
         // a ultima escolha vale: o TCP pode ter sido mudado tocando no indicador da tela da camera
         val sp = getSharedPreferences("simplecam", MODE_PRIVATE)
-        old.firstOrNull()?.let { optInfo = it.showInfo; optReason = it.showReason }
+        old.firstOrNull()?.let { optInfo = it.showInfo; optReason = it.showReason; optAudio = it.audio }
         user = old.firstOrNull()?.user ?: Config.DEFAULT_USER // usuario nao e pedido: padrao admin
 
         // ---- coluna esquerda: cameras
@@ -137,7 +138,8 @@ class SetupActivity : Activity() {
         // ---- opcoes (diagnostico de problemas de conexao)
         val opts = card()
         opts.addView(text("Opções", 22f, Color.WHITE, true))
-        opts.addView(toggle("Mostrar o motivo das falhas", "Exibe na tela o erro técnico quando não conecta.", { optReason }) { optReason = it }, lp(6))
+        opts.addView(toggle("Som", "Liga o áudio da câmera e mostra o ícone de volume na tela (sempre começa mudo). Desligado: só vídeo.", { optAudio }) { optAudio = it }, lp(6))
+        opts.addView(toggle("Mostrar o motivo das falhas", "Exibe na tela o erro técnico quando não conecta.", { optReason }) { optReason = it }, lp(2))
         opts.addView(toggle("Mostrar a qualidade em uso", "Indicador no canto da tela (SD ou HD). Toque nele para alternar.", { optInfo }) { optInfo = it }, lp(2))
         opts.addView(button("Diagnóstico do aparelho", false) {
             startActivity(Intent(this, DiagActivity::class.java)); finish()
@@ -281,7 +283,7 @@ class SetupActivity : Activity() {
                 .put("pathHd", "onvif1").put("pathSd", "onvif2").put("quality", "auto")
                 .put("split", true)) // sempre camera de 2 lentes
         }
-        val options = JSONObject().put("info", optInfo).put("reason", optReason)
+        val options = JSONObject().put("info", optInfo).put("reason", optReason).put("audio", optAudio)
         File(filesDir, "cameras.json").writeText(
             JSONObject().put("cameras", arr).put("landscape", true).put("options", options).toString())
         File(getExternalFilesDir(null), "cameras.json").delete()

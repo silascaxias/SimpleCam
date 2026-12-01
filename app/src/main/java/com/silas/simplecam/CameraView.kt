@@ -40,7 +40,7 @@ class CameraView(
     private var rendered = false // ja exibiu imagem alguma vez nesta sessao
     private var delay = 6000L
     @Volatile private var lastFrameAt = 0L
-    private val audio = AudioPlayer() // comeca mudo
+    private val audio = if (cfg.audio) AudioPlayer() else null // so existe com a opcao Som ligada; comeca mudo
     // Qualidade (a camera so oferece HD 1920x2160 e SD 640x720): toque no indicador alterna. HD so onde o aparelho aguenta.
     // O transporte (UDP; TCP so automatico quando os pacotes nao chegam) e o decoder (hardware; software de plano B) o app escolhe sozinho.
     private val prefs = ctx.getSharedPreferences("simplecam", Context.MODE_PRIVATE)
@@ -325,7 +325,7 @@ class CameraView(
     fun cycleMode() { splitLayout?.next() }
 
     /** Liga/desliga o som (a camera so manda audio; o app comeca sempre mudo). */
-    fun setMuted(m: Boolean) { audio.muted = m }
+    fun setMuted(m: Boolean) { audio?.muted = m }
 
-    fun stop() { running = false; audio.release(); stopClient() }
+    fun stop() { running = false; audio?.release(); stopClient() }
 }

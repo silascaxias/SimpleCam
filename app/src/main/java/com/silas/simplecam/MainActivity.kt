@@ -183,6 +183,8 @@ class MainActivity : Activity() {
         val landscape = dm.widthPixels >= dm.heightPixels
         val n = cams.size
         failed.clear()
+        // tela limpa: o icone de volume so existe com a opcao Som ligada na configuracao
+        muteBtn.visibility = if (cams.any { it.audio }) View.VISIBLE else View.GONE
         views = cams.mapIndexed { i, c -> CameraView(this, c, n) { bad, msg -> onFail(i, bad, msg) } }
 
         if (n <= 3) {
