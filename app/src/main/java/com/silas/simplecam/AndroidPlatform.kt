@@ -33,7 +33,8 @@ class AndroidPlatform(private val activity: Activity) : Platform {
         prefs.edit().apply { prefs.all.keys.filter { it.startsWith("soft_") || it.startsWith("forceSd_") }.forEach { remove(it) } }.apply()
     }
 
-    override fun pref(key: String): String? = prefs.getString(key, null)
+    // versoes antigas guardavam alguns valores como Int/Boolean: le qualquer tipo (getString lancaria ClassCastException)
+    override fun pref(key: String): String? = prefs.all[key]?.toString()
     override fun setPref(key: String, value: String) { prefs.edit().putString(key, value).apply() }
 
     override fun scan(onFound: (String) -> Unit, onProgress: (Int) -> Unit, cancelled: () -> Boolean) =
