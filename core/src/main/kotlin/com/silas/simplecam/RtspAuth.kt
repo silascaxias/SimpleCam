@@ -1,6 +1,5 @@
 package com.silas.simplecam
 
-import android.util.Base64
 import java.net.InetSocketAddress
 import java.net.Socket
 import java.security.MessageDigest
@@ -29,7 +28,7 @@ object RtspAuth {
     fun authorization(www: String, user: String, pass: String, method: String, uri: String, nc: Int = 1): String {
         fun p(k: String) = Regex("""$k="?([^",]+)"?""", RegexOption.IGNORE_CASE).find(www)?.groupValues?.get(1)
         if (!www.contains("Digest", true))
-            return "Basic " + Base64.encodeToString("$user:$pass".toByteArray(), Base64.NO_WRAP)
+            return "Basic " + Base64Lite.encode("$user:$pass".toByteArray())
         val realm = p("realm") ?: ""; val nonce = p("nonce") ?: ""
         val qop = p("qop")?.split(",")?.firstOrNull()?.trim()
         val cn = "0a1b2c3d"; val ncs = "%08x".format(nc)
@@ -68,12 +67,32 @@ object RtspAuth {
                     val r = digestResponse(user, realm, pass, nonce, "DESCRIBE", uri, qop, "00000001", cn)
                     "Digest username=\"$user\", realm=\"$realm\", nonce=\"$nonce\", uri=\"$uri\", response=\"$r\"" +
                         (if (qop != null) ", qop=$qop, nc=00000001, cnonce=\"$cn\"" else "")
-                } else "Basic " + Base64.encodeToString("$user:$pass".toByteArray(), Base64.NO_WRAP)
+                } else "Basic " + Base64Lite.encode("$user:$pass".toByteArray())
                 val (c2, _) = request(2, auth)
                 when (c2) { 200 -> Result.Ok; 401, 403 -> Result.BadCredentials; else -> Result.Error("resposta $c2") }
             }
         } catch (e: Exception) {
             Result.Error(e.javaClass.simpleName)
         }
+    }
+}
+
+
+/** Base64 sem depender de android.util / java.util.Base64 (que so existe no Android 8+). */
+object Base64Lite {
+    private const val T = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"
+    fun encode(b: ByteArray): String {
+        val o = StringBuilder()
+        var i = 0
+        while (i < b.size) {
+            val b0 = b[i].toInt() and 0xff
+            val b1 = if (i + 1 < b.size) b[i + 1].toInt() and 0xff else 0
+            val b2 = if (i + 2 < b.size) b[i + 2].toInt() and 0xff else 0
+            o.append(T[b0 shr 2]).append(T[((b0 and 3) shl 4) or (b1 shr 4)])
+            o.append(if (i + 1 < b.size) T[((b1 and 15) shl 2) or (b2 shr 6)] else '=')
+            o.append(if (i + 2 < b.size) T[b2 and 63] else '=')
+            i += 3
+        }
+        return o.toString()
     }
 }

@@ -3,6 +3,7 @@ import java.util.Properties
 plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.android")
+    id("org.jetbrains.kotlin.plugin.compose")
 }
 
 // senha padrao da camera vem do local.properties (fora do git): camera.password=...
@@ -21,7 +22,7 @@ android {
         versionCode = 1
         versionName = "1.0"
         buildConfigField("String", "DEFAULT_PASSWORD", "\"" + localProps.getProperty("camera.password", "").replace("\\", "\\\\").replace("\"", "\\\"") + "\"")
-        ndk { abiFilters += listOf("armeabi-v7a", "arm64-v8a") }
+        ndk { abiFilters += listOf("armeabi-v7a", "arm64-v8a", "x86", "x86_64") } // x86/x86_64: emuladores
     }
     signingConfigs {
         create("local") {
@@ -50,6 +51,7 @@ android {
 }
 
 dependencies {
-    testImplementation("junit:junit:4.13.2")
-    testImplementation("org.json:json:20240303")
+    implementation(project(":shared"))
+    implementation(project(":core"))
+    implementation("androidx.activity:activity-compose:1.10.1")
 }

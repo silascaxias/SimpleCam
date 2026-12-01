@@ -1,7 +1,7 @@
 package com.silas.simplecam
 
-import org.junit.Assert.assertEquals
-import org.junit.Test
+import kotlin.test.Test
+import kotlin.test.assertEquals
 
 class ConfigTest {
     private val json = """{"cameras":[{"name":"A","ip":"1.2.3.4","user":"admin","password":"p@ss!w d"},
