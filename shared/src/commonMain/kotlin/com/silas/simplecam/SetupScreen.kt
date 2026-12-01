@@ -54,8 +54,11 @@ fun SetupScreen(platform: Platform, initialError: String? = null, onDone: () -> 
     val oldOpt = remember { Config.options(saved ?: "") }
     val user = remember { old.firstOrNull()?.user ?: Config.DEFAULT_USER }
 
-    val found = remember { mutableStateListOf<String>().apply { addAll(old.map { it.ip }) } }
-    val selected = remember { mutableStateListOf<String>().apply { addAll(old.map { it.ip }) } }
+    val oldIps = remember { old.map { it.ip } }
+    // so as cameras que respondem agora: a lista comeca vazia e "Buscar" a refaz do zero
+    val found = remember { mutableStateListOf<String>() }
+    val selected = remember { mutableStateListOf<String>() }
+    val lock = remember { Any() }
     var password by remember { mutableStateOf(old.firstOrNull()?.password ?: platform.defaultPassword) }
     var showPass by remember { mutableStateOf(false) }
     var optAudio by remember { mutableStateOf(oldOpt.audio) }
@@ -70,18 +73,31 @@ fun SetupScreen(platform: Platform, initialError: String? = null, onDone: () -> 
 
     fun startScan() {
         if (scanning) return
+        synchronized(lock) { found.clear(); selected.clear() }
         scanning = true; progress = 0; status = "Procurando câmeras na rede…"
         scope.launch {
             val hadNet = try {
                 withContext(platform.ioDispatcher) {
                     platform.scan(
-                        onFound = { ip -> if (ip !in found) found.add(ip); if (selected.size < 2 && ip !in selected) selected.add(ip) },
+                        onFound = { ip ->
+                            synchronized(lock) {
+                                if (ip !in found) {
+                                    val sorted = (found + ip).sortedBy { it.substringAfterLast('.').toIntOrNull() ?: 0 }
+                                    found.clear(); found.addAll(sorted)
+                                    // mantem marcadas as que ja estavam na configuracao salva
+                                    if (ip in oldIps && selected.size < 2 && ip !in selected) selected.add(ip)
+                                }
+                            }
+                        },
                         onProgress = { progress = it },
                         cancelled = { false },
                     )
                 }
             } catch (e: CancellationException) { throw e } catch (e: Exception) { false }
             scanning = false
+            synchronized(lock) { // nenhuma da configuracao antiga apareceu: marca as primeiras encontradas
+                if (selected.isEmpty()) found.take(2).forEach { selected.add(it) }
+            }
             status = when {
                 !hadNet -> "Sem rede. Conecte ao Wi-Fi da câmera e aperte Buscar."
                 found.isEmpty() -> "Nenhuma câmera encontrada. Aperte Buscar."
