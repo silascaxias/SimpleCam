@@ -36,7 +36,6 @@ class SetupActivity : Activity() {
     private val selected = LinkedHashSet<String>()
     private val rows = HashMap<String, TextView>()
     // opcoes avancadas (card "Opcoes")
-    private var optTcp = false
     private var optInfo = false
     private var optReason = true
     private lateinit var list: LinearLayout
@@ -86,7 +85,7 @@ class SetupActivity : Activity() {
         val old = try { Config.parse(MainActivity.readConfig(this) ?: "") } catch (e: Exception) { emptyList() }
         // a ultima escolha vale: o TCP pode ter sido mudado tocando no indicador da tela da camera
         val sp = getSharedPreferences("simplecam", MODE_PRIVATE)
-        old.firstOrNull()?.let { optTcp = sp.getBoolean("tcp_${it.ip}", it.tcp); optInfo = it.showInfo; optReason = it.showReason }
+        old.firstOrNull()?.let { optInfo = it.showInfo; optReason = it.showReason }
         user = old.firstOrNull()?.user ?: Config.DEFAULT_USER // usuario nao e pedido: padrao admin
 
         // ---- coluna esquerda: cameras
@@ -139,8 +138,7 @@ class SetupActivity : Activity() {
         val opts = card()
         opts.addView(text("Opções", 22f, Color.WHITE, true))
         opts.addView(toggle("Mostrar o motivo das falhas", "Exibe na tela o erro técnico quando não conecta.", { optReason }) { optReason = it }, lp(6))
-        opts.addView(toggle("Mostrar a qualidade em uso", "Canto da tela: HD ou SD, e UDP ou TCP.", { optInfo }) { optInfo = it }, lp(2))
-        opts.addView(toggle("Vídeo por TCP", "Use se o vídeo não chega por UDP (a câmera pode não aceitar).", { optTcp }) { optTcp = it }, lp(2))
+        opts.addView(toggle("Mostrar a qualidade em uso", "Indicador no canto da tela (SD ou HD). Toque nele para alternar.", { optInfo }) { optInfo = it }, lp(2))
         opts.addView(button("Diagnóstico do aparelho", false) {
             startActivity(Intent(this, DiagActivity::class.java)); finish()
         }, LinearLayout.LayoutParams(-1, dp(60)).apply { topMargin = dp(10) })
@@ -283,7 +281,7 @@ class SetupActivity : Activity() {
                 .put("pathHd", "onvif1").put("pathSd", "onvif2").put("quality", "auto")
                 .put("split", true)) // sempre camera de 2 lentes
         }
-        val options = JSONObject().put("tcp", optTcp).put("info", optInfo).put("reason", optReason)
+        val options = JSONObject().put("info", optInfo).put("reason", optReason)
         File(filesDir, "cameras.json").writeText(
             JSONObject().put("cameras", arr).put("landscape", true).put("options", options).toString())
         File(getExternalFilesDir(null), "cameras.json").delete()
@@ -291,7 +289,6 @@ class SetupActivity : Activity() {
             p.edit().apply {
                 // a queda automatica para SD e esquecida (tenta o HD outra vez); escolhas manuais (SD/HD) continuam salvas
                 p.all.keys.filter { it.startsWith("forceSd_") }.forEach { remove(it) }
-                selected.forEach { putBoolean("tcp_$it", optTcp) } // TCP/UDP: a ultima escolha vale
             }.apply()
         }
         startActivity(Intent(this, MainActivity::class.java))

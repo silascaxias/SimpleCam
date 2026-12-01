@@ -64,7 +64,6 @@ object Config {
                 pathSd = o.optString("pathSd", "onvif2"),
                 quality = o.optString("quality", "auto"),
                 split = o.optBoolean("split", true),
-                tcp = opt?.optBoolean("tcp", false) ?: false,
                 showInfo = opt?.optBoolean("info", false) ?: false,
                 showReason = opt?.optBoolean("reason", true) ?: true,
             )

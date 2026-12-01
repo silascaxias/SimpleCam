@@ -40,40 +40,26 @@ class CameraView(
     private var rendered = false // ja exibiu imagem alguma vez nesta sessao
     private var delay = 6000L
     @Volatile private var lastFrameAt = 0L
-    // Camera dupla em HD (1920x2160, 2 decoders) pode ser pesada demais para TV boxes fracos:
-    // se nunca exibiu imagem apos algumas tentativas, cai para o stream SD e lembra disso.
+    // Qualidade (a camera so oferece HD 1920x2160 e SD 640x720): toque no indicador alterna. HD so onde o aparelho aguenta.
+    // O transporte (UDP; TCP so automatico quando os pacotes nao chegam) e o decoder (hardware; software de plano B) o app escolhe sozinho.
     private val prefs = ctx.getSharedPreferences("simplecam", Context.MODE_PRIVATE)
-    private val sdKey = "forceSd_${cfg.ip}"
-    private val qualKey = "qual_${cfg.ip}" // escolha manual (toque no indicador): "hd" | "sd"
+    private val qualKey = "qual_${cfg.ip}"
     private val tcpKey = "tcp_${cfg.ip}"
-    private val softKey = "soft_${cfg.ip}" // decoder de software (plano B, so SD)
-    private var manual = prefs.getString(qualKey, null) != null
+    private val softKey = "soft_${cfg.ip}"
     private var curCfg = initialCfg()
+    private var transportFails = 0
+    private var failsNoImage = 0
+    private var switching = false // acabou de trocar a qualidade pelo toque: falhas aqui nunca devolvem para a configuracao
+    private var lastSwitchAt = 0L
 
     private fun initialCfg(): CameraCfg {
-        var c = cfg
-        val q = prefs.getString(qualKey, null)
-        if (q != null) c = c.copy(quality = q)
-        else if (cfg.split && (prefs.getBoolean(sdKey, false) || (cfg.quality.equals("auto", true) && !hdSupported()))) c = c.copy(quality = "sd")
-        if (prefs.contains(tcpKey)) c = c.copy(tcp = prefs.getBoolean(tcpKey, cfg.tcp))
+        var c = cfg.copy(quality = prefs.getString(qualKey, null) ?: if (hdSupported()) "hd" else "sd")
+        if (prefs.getBoolean(tcpKey, false)) c = c.copy(tcp = true)
         if (c.isSd(total) && prefs.getBoolean(softKey, false)) c = c.copy(soft = true) // software so cabe no SD
         return c
     }
 
-    /** Toque no indicador: HD·UDP -> SD·UDP -> HD·TCP -> SD·TCP -> ... (fica salvo e reconecta). */
-    private fun cycleQuality() {
-        val idx = (if (curCfg.tcp) 2 else 0) + (if (curCfg.isSd(total)) 1 else 0)
-        val n = (idx + 1) % 4
-        val sd = n % 2 == 1; val tcp = n >= 2
-        prefs.edit().putString(qualKey, if (sd) "sd" else "hd").putBoolean(tcpKey, tcp).apply()
-        manual = true
-        curCfg = curCfg.copy(quality = if (sd) "sd" else "hd", tcp = tcp, soft = curCfg.soft && sd)
-        updateBadge()
-        delay = 500L
-        reconnect("trocando para ${badge.text}")
-    }
-
-    /** O decodificador HEVC do aparelho aguenta o HD da camera dupla (1920x2160 a 20 fps)? Se nao, vai direto para SD. */
+    /** O decodificador HEVC do aparelho aguenta o HD da camera dupla (1920x2160 a 20 fps)? */
     private fun hdSupported(): Boolean = try {
         val mime = android.media.MediaFormat.MIMETYPE_VIDEO_HEVC
         android.media.MediaCodecList(android.media.MediaCodecList.REGULAR_CODECS).codecInfos.any { i ->
@@ -81,24 +67,40 @@ class CameraView(
                 i.getCapabilitiesForType(mime).videoCapabilities.areSizeAndRateSupported(1920, 2160, 20.0)
         }
     } catch (e: Exception) { true }
-    private var failsNoImage = 0
+
+    /** Toque no indicador: alterna SD <-> HD e reconecta. */
+    private fun cycleQuality() {
+        val now = System.currentTimeMillis()
+        if (now - lastSwitchAt < 3000) return // o decoder anterior ainda esta soltando a tela
+        val toHd = curCfg.isSd(total)
+        if (toHd && !hdSupported()) {
+            label.text = "HD não disponível neste aparelho"
+            h.postDelayed({ if (rendered) label.text = "" }, 2500)
+            return
+        }
+        lastSwitchAt = now
+        prefs.edit().putString(qualKey, if (toHd) "hd" else "sd").apply()
+        curCfg = curCfg.copy(quality = if (toHd) "hd" else "sd", soft = !toHd && prefs.getBoolean(softKey, false))
+        rendered = false; failsNoImage = 0; switching = true
+        updateBadge()
+        delay = 2000L
+        reconnect("trocando para ${if (toHd) "HD" else "SD"}")
+    }
 
     /**
-     * Sem imagem nenhuma: 1) HD -> SD (apos 2 falhas); 2) SD com decoder de hardware -> decoder de software (apos 1 falha).
-     * Retorna true se mudou algo (e o chamador deve reconectar).
+     * Sem imagem nenhuma: HD -> SD; SD com decoder de hardware -> decoder de software (so quando a conexao esta boa, noImage).
+     * true = mudou algo (reconectar).
      */
-    private fun maybeFallbackToSd(noImage: Boolean = false): Boolean {
+    private fun maybeFallback(noImage: Boolean): Boolean {
         if (rendered || !cfg.split) return false
         if (!curCfg.isSd(total)) {
-            if (manual || ++failsNoImage < 2) return false
+            if (++failsNoImage < (if (switching) 1 else 2)) return false
             Log.w(tag, "camera dupla sem imagem em HD: usando SD")
             curCfg = curCfg.copy(quality = "sd")
             failsNoImage = 0
-            // so lembra para as proximas aberturas quando a falha nao e do modo TCP (opcao de teste)
-            if (!curCfg.tcp) prefs.edit().putBoolean(sdKey, true).apply()
+            prefs.edit().putString(qualKey, "sd").apply()
             return true
         }
-        // software so quando a conexao esta boa mas o decoder nao entrega imagem (watchdog), nao em erro de rede
         if (!noImage || curCfg.soft) return false
         Log.w(tag, "sem imagem com o decoder de hardware: usando decoder de software")
         curCfg = curCfg.copy(soft = true)
@@ -106,7 +108,7 @@ class CameraView(
         return true
     }
 
-    // opcao "mostrar qualidade": canto inferior esquerdo, ex.: "SD · UDP"
+    // opcao "mostrar qualidade": canto inferior esquerdo ("SD" ou "HD"); tocar alterna
     private val badge = TextView(ctx).apply {
         setTextColor(0xFFFFFFFF.toInt()); textSize = 12f; setPadding(12, 4, 12, 4)
         setBackgroundColor(0x99000000.toInt())
@@ -125,7 +127,7 @@ class CameraView(
     }
 
     private fun updateBadge() {
-        badge.text = (if (curCfg.isSd(total)) "SD" else "HD") + " · " + (if (curCfg.tcp) "TCP" else "UDP") + (if (curCfg.soft) " · SW" else "")
+        badge.text = if (curCfg.isSd(total)) "SD" else "HD"
     }
 
     /** Camera de duas lentes: o quadro vem com 2 videos empilhados; cada TextureView mostra uma metade (16:9). */
@@ -225,7 +227,7 @@ class CameraView(
     private val watchdog = object : Runnable {
         override fun run() {
             if (running && client != null && System.currentTimeMillis() - lastFrameAt > 12_000) {
-                if (maybeFallbackToSd(noImage = true)) { reconnect("sem imagem: trocando decoder/qualidade"); return }
+                if (maybeFallback(true)) { reconnect("sem imagem: trocando decoder/qualidade"); return }
                 reconnect("sem imagem"); return
             }
             h.postDelayed(this, 2000)
@@ -244,7 +246,7 @@ class CameraView(
         val me = object { var c: RtspClient? = null }
         me.c = RtspClient(
             curCfg, total, surfaces,
-            onFirstFrame = { h.post { if (client === me.c) { rendered = true; label.text = ""; delay = 6000L; onFail(false, "") } } },
+            onFirstFrame = { h.post { if (client === me.c) { rendered = true; switching = false; transportFails = 0; label.text = ""; delay = 6000L; onFail(false, "") } } },
             onFrame = { lastFrameAt = System.currentTimeMillis() },
             onError = { e -> h.post { if (client === me.c) handleError(e) } },
         )
@@ -268,9 +270,19 @@ class CameraView(
         Log.e(tag, "Falha RTSP camera='${cfg.name}' ip=${cfg.ip} causas=${chain(e)}\n" + cfg.mask(Log.getStackTraceString(e)))
         stopClient()
         val why = if (cfg.showReason) "${friendly(e)}\n${chain(e)}" else friendly(e)
-        if (maybeFallbackToSd()) { delay = 1000L; reconnect("trocando para qualidade SD\n(antes: ${if (cfg.showReason) chain(e) else "sem imagem em HD"})"); return }
-        if (cfg.split && !rendered && !curCfg.quality.equals("sd", true)) { reconnect(why); return } // 1a falha em HD: tenta de novo antes de cair para SD
-        if (rendered && friendlyRetry(e)) { reconnect(if (cfg.showReason) chain(e) else e.javaClass.simpleName); return } // queda no meio do uso
+        // o app escolhe sozinho entre UDP e TCP: se os pacotes nao chegam, tenta o outro transporte
+        if (!rendered && isTransportError(e) && ++transportFails >= 2) {
+            transportFails = 0
+            curCfg = curCfg.copy(tcp = !curCfg.tcp)
+            prefs.edit().putBoolean(tcpKey, curCfg.tcp).apply()
+            delay = 1000L
+            reconnect("trocando para ${if (curCfg.tcp) "TCP" else "UDP"}")
+            return
+        }
+        if (maybeFallback(false)) { delay = 1000L; reconnect("trocando para SD\n(antes: ${if (cfg.showReason) chain(e) else "sem imagem em HD"})"); return }
+        if (cfg.split && !rendered && !curCfg.isSd(total)) { reconnect(why); return } // 1a falha em HD: tenta de novo antes de cair para SD
+        if ((rendered || switching) && friendlyRetry(e)) { reconnect(if (cfg.showReason) chain(e) else e.javaClass.simpleName); return } // queda no meio do uso / troca
+        if (switching) { reconnect(why); return } // nunca volta para a configuracao no meio de uma troca
         if (total > 1) { // com varias cameras, uma que falha tenta de novo sem derrubar as outras
             onFail(true, friendly(e))
             reconnect(why); return
@@ -278,6 +290,12 @@ class CameraView(
         running = false
         label.text = "${cfg.name}\n$why\n\nVoltando para a configuração…"
         onFail(true, friendly(e))
+    }
+
+    /** Falha de transporte (pacotes de video nao chegam por UDP, ou o SETUP por TCP foi recusado). */
+    private fun isTransportError(e: Throwable): Boolean {
+        val m = e.message ?: return false
+        return e is RtspException && e.kind == RtspException.Kind.NETWORK && (m.startsWith("sem pacotes") || m.contains("(TCP)"))
     }
 
     private fun friendlyRetry(e: Throwable) = !(e is RtspException && e.kind != RtspException.Kind.NETWORK)
