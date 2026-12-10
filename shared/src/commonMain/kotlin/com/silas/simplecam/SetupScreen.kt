@@ -306,7 +306,7 @@ private fun ColumnScope.OptionsContent(
     onPassword: (String) -> Unit, onEditPassword: () -> Unit, onShowPass: () -> Unit, onDiagnostics: () -> Unit,
 ) {
     OptionRow("Som", if (audio) "Ligado" else "Desligado", if (audio) ACCENT else MUTED) { onAudio(!audio) }
-    OptionRow("Mostrar SD/HD na tela", if (info) "Sim" else "Não", if (info) ACCENT else MUTED) { onInfo(!info) }
+    OptionRow("Mostrar SD/FHD na tela", if (info) "Sim" else "Não", if (info) ACCENT else MUTED) { onInfo(!info) }
     OptionRow("Mostrar o motivo das falhas", if (reason) "Sim" else "Não", if (reason) ACCENT else MUTED) { onReason(!reason) }
     OptionRow("Senha da câmera", if (editPassword) "Fechar" else "Alterar", ACCENT) { onEditPassword() }
     if (editPassword) {

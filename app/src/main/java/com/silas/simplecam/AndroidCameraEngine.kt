@@ -56,7 +56,7 @@ class AndroidCameraEngine(
         }
     } catch (e: Exception) { true }
 
-    private fun badge() = if (curCfg.isSd(total)) "SD" else "HD"
+    private fun badge() = if (curCfg.isSd(total)) "SD" else "FHD"
     private fun setLabel(s: String) { _ui.value = _ui.value.copy(label = s, badge = badge()) }
 
     // ---------------- superficies (vem das TextureViews) ----------------
@@ -89,7 +89,7 @@ class AndroidCameraEngine(
             if (now - lastSwitchAt < 3000) return@post // o decoder anterior ainda esta soltando a tela
             val toHd = curCfg.isSd(total)
             if (toHd && !hdSupported()) {
-                setLabel("HD não disponível neste aparelho")
+                setLabel("FHD não disponível neste aparelho")
                 h.postDelayed({ if (rendered) setLabel("") }, 2500)
                 return@post
             }
@@ -98,7 +98,7 @@ class AndroidCameraEngine(
             curCfg = curCfg.copy(quality = if (toHd) "hd" else "sd", soft = !toHd && prefs.getBoolean(softKey, false))
             rendered = false; failsNoImage = 0; switching = true
             delay = 2000L
-            reconnect("trocando para ${if (toHd) "HD" else "SD"}")
+            reconnect("trocando para ${if (toHd) "FHD" else "SD"}")
         }
     }
 
@@ -181,7 +181,7 @@ class AndroidCameraEngine(
             } else reconnect(why) // 1a falha: tenta de novo antes de trocar o transporte
             return
         }
-        if (maybeFallback(false)) { delay = 1000L; reconnect("trocando para SD\n(antes: ${if (cfg.showReason) chain(e) else "sem imagem em HD"})"); return }
+        if (maybeFallback(false)) { delay = 1000L; reconnect("trocando para SD\n(antes: ${if (cfg.showReason) chain(e) else "sem imagem em FHD"})"); return }
         if (cfg.split && !rendered && !curCfg.isSd(total)) { reconnect(why); return } // 1a falha em HD: tenta de novo antes de cair para SD
         if ((rendered || switching) && friendlyRetry(e)) { reconnect(if (cfg.showReason) chain(e) else e.javaClass.simpleName); return }
         if (switching) { reconnect(why); return } // nunca volta para a configuracao no meio de uma troca

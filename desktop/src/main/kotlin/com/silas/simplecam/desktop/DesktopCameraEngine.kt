@@ -41,7 +41,7 @@ class DesktopCameraEngine(
     private var line: SourceDataLine? = null
 
     private fun curCfg() = cfg.copy(quality = quality)
-    private fun badge() = if (curCfg().isSd(total)) "SD" else "HD"
+    private fun badge() = if (curCfg().isSd(total)) "SD" else "FHD"
     private fun setUi(label: String, rendered: Boolean = _ui.value.rendered) { _ui.value = EngineUi(label, badge(), cfg.audio, rendered) }
 
     override fun start() {
@@ -79,7 +79,6 @@ class DesktopCameraEngine(
                 g.setOption("buffer_size", "16777216")
                 g.setOption("reorder_queue_size", "64")
                 g.setOption("max_delay", "200000")
-                if (!c.isSd(total)) { g.imageWidth = 1280; g.imageHeight = 1440 } // HD 1920x2160 reduzido para 1280x1440
                 g.pixelFormat = avutil.AV_PIX_FMT_BGR24
                 if (cfg.audio) { g.audioChannels = 1; g.sampleRate = 16000; g.sampleFormat = avutil.AV_SAMPLE_FMT_S16 }
                 setUi("${cfg.name}\nconectando…", rendered = false)

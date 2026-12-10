@@ -144,7 +144,7 @@ private fun ApplicationScope.CameraWindow(platform: DesktopPlatform, cams: List<
                 for ((c, label) in CORNERS) cm.add(JMenuItem(label).apply { addActionListener { corner = c; save() } })
                 m.add(cm)
                 m.add(JMenuItem("Mudar o modo de exibição").apply { addActionListener { cycleTick++ } })
-                m.add(JMenuItem(if (engines.firstOrNull()?.ui?.value?.badge == "HD") "Qualidade baixa (SD)" else "Qualidade HD")
+                m.add(JMenuItem(if (engines.firstOrNull()?.ui?.value?.badge == "FHD") "Qualidade baixa (SD)" else "Qualidade FHD")
                     .apply { addActionListener { engines.forEach { it.cycleQuality() } } })
                 val om = JMenu("Opacidade")
                 for (o in listOf(1.0f, 0.8f, 0.6f, 0.4f)) om.add(JMenuItem("${(o * 100).toInt()}%").apply { addActionListener { opacity = o; save() } })
