@@ -135,9 +135,12 @@ class CameraSupervisor(private val platform: Platform, private val maxCameras: I
         _status.value = when {
             found.isNotEmpty() -> ""
             wrongPassword.isNotEmpty() -> "Câmera em ${wrongPassword.joinToString()}, mas nenhuma senha conhecida funcionou."
-            noAnswer.isNotEmpty() -> "Procurando câmeras… rede $nets\nPorta 554 aberta em ${noAnswer.joinToString()}, mas não respondeu como câmera."
+            noAnswer.isNotEmpty() -> "Rede $nets · porta 554 aberta em ${noAnswer.joinToString()}\nconferência da senha falhou (${noAnswer.joinToString { lastError[it] ?: "?" }}): tentando conectar direto…"
             else -> "Procurando câmeras… rede $nets\nNenhum aparelho com a porta 554 aberta."
         }
+        // a porta 554 responde mas a conferencia falhou: tenta mesmo assim com o melhor palpite de senha
+        // (o cliente do video e outro; se ele tambem falhar, o motivo aparece na tela)
+        if (found.isEmpty() && noAnswer.isNotEmpty()) for (ip in noAnswer) found[ip] = CameraFound(ip, Config.DEFAULT_USER, guessPassword(ip, cams))
         if (found.isEmpty()) return false // nada na rede agora (camera reiniciando?): mantem as atuais tentando
 
         val ips = merge(cams.map { it.ip }, found.keys.toList(), maxCameras)
@@ -154,6 +157,12 @@ class CameraSupervisor(private val platform: Platform, private val maxCameras: I
     }
 
     private val WRONG = "\u0000wrong"
+    private val lastError = HashMap<String, String>()
+
+    /** Melhor palpite de senha para uma camera que nao respondeu a conferencia (o video usa outro cliente RTSP). */
+    private fun guessPassword(ip: String, cams: List<CameraCfg>): String =
+        cams.firstOrNull { it.ip == ip }?.password ?: cams.firstOrNull()?.password
+            ?: knownPasswords(platform).lastOrNull() ?: platform.defaultPassword
 
     /** Senha que a camera aceita; null = nao e camera (ou nao respondeu); [WRONG] = camera, mas nenhuma senha serve. */
     private fun findPassword(ip: String, cams: List<CameraCfg>): String? {
@@ -168,9 +177,10 @@ class CameraSupervisor(private val platform: Platform, private val maxCameras: I
         var anyAnswer = false
         var errors = 0
         for (p in candidates) {
-            var r = platform.auth(ip, p)
-            if (r == Auth.ERROR) { Thread.sleep(1500); r = platform.auth(ip, p) } // camera ocupada/lenta: tenta de novo
-            when (r) {
+            var res = platform.auth(ip, p)
+            if (res.auth == Auth.ERROR) { Thread.sleep(1500); res = platform.auth(ip, p) } // camera ocupada/lenta: tenta de novo
+            if (res.auth == Auth.ERROR) lastError[ip] = res.detail
+            when (res.auth) {
                 Auth.OK -> { rememberPasswords(platform, listOf(p)); return p }
                 Auth.BAD_PASSWORD -> anyAnswer = true
                 Auth.ERROR -> if (!anyAnswer || ++errors >= 2) return if (anyAnswer) WRONG else null // nao respondeu como camera

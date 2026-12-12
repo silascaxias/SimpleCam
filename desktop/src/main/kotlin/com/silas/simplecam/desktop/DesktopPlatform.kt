@@ -1,6 +1,7 @@
 package com.silas.simplecam.desktop
 
 import com.silas.simplecam.Auth
+import com.silas.simplecam.AuthResult
 import com.silas.simplecam.Config
 import com.silas.simplecam.Platform
 import com.silas.simplecam.RtspAuth
@@ -36,11 +37,11 @@ class DesktopPlatform(private val onExit: () -> Unit) : Platform {
 
     override fun networks(): List<String> = runCatching { Scanner.networks() }.getOrDefault(emptyList())
 
-    override fun auth(ip: String, password: String): Auth =
-        when (RtspAuth.check(ip, 554, Config.DEFAULT_USER, password, "onvif2")) {
-            is RtspAuth.Result.Ok -> Auth.OK
-            is RtspAuth.Result.BadCredentials -> Auth.BAD_PASSWORD
-            is RtspAuth.Result.Error -> Auth.ERROR
+    override fun auth(ip: String, password: String): AuthResult =
+        when (val r = RtspAuth.check(ip, 554, Config.DEFAULT_USER, password, "onvif2")) {
+            is RtspAuth.Result.Ok -> AuthResult(Auth.OK)
+            is RtspAuth.Result.BadCredentials -> AuthResult(Auth.BAD_PASSWORD)
+            is RtspAuth.Result.Error -> AuthResult(Auth.ERROR, r.msg)
         }
 
     override fun diagnostics(): String {

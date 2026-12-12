@@ -29,7 +29,7 @@ interface Platform {
     fun networks(): List<String> = emptyList()
 
     /** Confere usuario/senha no IP com um RTSP DESCRIBE. Bloqueante. */
-    fun auth(ip: String, password: String): Auth
+    fun auth(ip: String, password: String): AuthResult
 
     /** Texto do diagnostico do aparelho (decodificadores, tela, ...). */
     fun diagnostics(): String
@@ -40,6 +40,7 @@ interface Platform {
 
 /** Resultado da conferencia da senha numa camera. */
 enum class Auth { OK, BAD_PASSWORD, ERROR }
+data class AuthResult(val auth: Auth, val detail: String = "")
 
 /** Estado exibido por cima do video de uma camera. */
 data class EngineUi(

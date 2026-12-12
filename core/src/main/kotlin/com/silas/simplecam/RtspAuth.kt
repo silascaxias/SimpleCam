@@ -37,42 +37,59 @@ object RtspAuth {
             (if (qop != null) ", qop=$qop, nc=$ncs, cnonce=\"$cn\"" else "")
     }
 
-    /** Bloqueante; chame fora da UI thread. */
+    /**
+     * Bloqueante; chame fora da UI thread. Le a resposta inteira (cabecalhos + corpo, como o RtspClient) e, se a camera
+     * fechar a conexao depois do 401, manda o pedido com a senha numa conexao nova.
+     */
     fun check(ip: String, port: Int, user: String, pass: String, path: String): Result {
         val uri = "rtsp://$ip:$port/$path"
-        return try {
-            Socket().use { s ->
-                s.connect(InetSocketAddress(ip, port), 3000); s.soTimeout = 4000
-                val out = s.getOutputStream(); val inp = s.getInputStream().bufferedReader()
-                fun request(cseq: Int, auth: String?): Pair<Int, String> {
-                    val req = "DESCRIBE $uri RTSP/1.0\r\nCSeq: $cseq\r\nAccept: application/sdp\r\n" +
-                        (if (auth != null) "Authorization: $auth\r\n" else "") + "\r\n"
-                    out.write(req.toByteArray()); out.flush()
-                    val status = inp.readLine() ?: return 0 to ""
-                    val code = status.split(" ").getOrNull(1)?.toIntOrNull() ?: 0
-                    val hdr = StringBuilder()
-                    while (true) { val l = inp.readLine() ?: break; if (l.isEmpty()) break; hdr.append(l).append('\n') }
-                    return code to hdr.toString()
-                }
-                val (c1, h1) = request(1, null)
-                if (c1 == 200) return Result.Ok
-                if (c1 != 401) return Result.Error("resposta $c1")
-                val www = h1.lines().firstOrNull { it.startsWith("WWW-Authenticate", true) }
-                    ?: return Result.Error("sem desafio de autenticacao")
-                fun p(k: String) = Regex("""$k="?([^",]+)"?""", RegexOption.IGNORE_CASE).find(www)?.groupValues?.get(1)
-                val auth = if (www.contains("Digest", true)) {
-                    val realm = p("realm") ?: ""; val nonce = p("nonce") ?: ""
-                    val qop = p("qop")?.split(",")?.firstOrNull()?.trim()
-                    val cn = "0a1b2c3d"
-                    val r = digestResponse(user, realm, pass, nonce, "DESCRIBE", uri, qop, "00000001", cn)
-                    "Digest username=\"$user\", realm=\"$realm\", nonce=\"$nonce\", uri=\"$uri\", response=\"$r\"" +
-                        (if (qop != null) ", qop=$qop, nc=00000001, cnonce=\"$cn\"" else "")
-                } else "Basic " + Base64Lite.encode("$user:$pass".toByteArray())
-                val (c2, _) = request(2, auth)
-                when (c2) { 200 -> Result.Ok; 401, 403 -> Result.BadCredentials; else -> Result.Error("resposta $c2") }
+        var sock: Socket? = null
+        fun open(): Socket = Socket().also { it.connect(InetSocketAddress(ip, port), 3000); it.soTimeout = 5000; sock = it }
+        fun request(s: Socket, cseq: Int, auth: String?): Pair<Int, Map<String, String>> {
+            val req = "DESCRIBE $uri RTSP/1.0\r\nCSeq: $cseq\r\nAccept: application/sdp\r\nUser-Agent: SimpleCam\r\n" +
+                (if (auth != null) "Authorization: $auth\r\n" else "") + "\r\n"
+            s.getOutputStream().write(req.toByteArray()); s.getOutputStream().flush()
+            val i = s.getInputStream()
+            var status = readLine(i) ?: return 0 to emptyMap()
+            while (status.isBlank()) status = readLine(i) ?: return 0 to emptyMap()
+            val code = status.split(" ").getOrNull(1)?.toIntOrNull() ?: 0
+            val h = HashMap<String, String>()
+            while (true) {
+                val l = readLine(i) ?: break; if (l.isEmpty()) break
+                val k = l.substringBefore(':').trim().lowercase()
+                if (k !in h) h[k] = l.substringAfter(':', "").trim() // o 1o WWW-Authenticate (Digest costuma vir antes)
             }
+            var left = h["content-length"]?.toIntOrNull() ?: 0 // descarta o corpo: senao o proximo pedido le lixo
+            val buf = ByteArray(1024)
+            while (left > 0) { val n = i.read(buf, 0, minOf(left, buf.size)); if (n < 0) break; left -= n }
+            return code to h
+        }
+        return try {
+            var s = open()
+            val (c1, h1) = request(s, 1, null)
+            if (c1 == 200) return Result.Ok
+            if (c1 == 0) return Result.Error("sem resposta RTSP")
+            if (c1 != 401) return Result.Error("resposta $c1")
+            val www = h1["www-authenticate"] ?: return Result.Error("401 sem desafio")
+            val auth = authorization(www, user, pass, "DESCRIBE", uri, 1)
+            var (c2, _) = runCatching { request(s, 2, auth) }.getOrDefault(0 to emptyMap())
+            if (c2 == 0) { // a camera fechou a conexao depois do 401: de novo numa conexao nova
+                runCatching { s.close() }
+                s = open()
+                c2 = request(s, 2, auth).first
+            }
+            when (c2) { 200 -> Result.Ok; 401, 403 -> Result.BadCredentials; 0 -> Result.Error("sem resposta com senha"); else -> Result.Error("resposta $c2") }
         } catch (e: Exception) {
             Result.Error(e.javaClass.simpleName)
+        } finally { runCatching { sock?.close() } }
+    }
+
+    private fun readLine(i: java.io.InputStream): String? {
+        val b = java.io.ByteArrayOutputStream()
+        while (true) {
+            val c = i.read(); if (c < 0) return if (b.size() == 0) null else b.toString()
+            if (c == '\n'.code) return b.toString().trimEnd('\r')
+            b.write(c)
         }
     }
 }
