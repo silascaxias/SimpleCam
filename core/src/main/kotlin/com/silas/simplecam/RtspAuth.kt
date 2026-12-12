@@ -78,7 +78,8 @@ object RtspAuth {
                 s = open()
                 c2 = request(s, 2, auth).first
             }
-            when (c2) { 200 -> Result.Ok; 401, 403 -> Result.BadCredentials; 0 -> Result.Error("sem resposta com senha"); else -> Result.Error("resposta $c2") }
+            // algumas cameras (Yoosee) respondem 400 em vez de 401 quando a senha esta errada ou vazia
+            when (c2) { 200 -> Result.Ok; 400, 401, 403 -> Result.BadCredentials; 0 -> Result.Error("sem resposta com senha"); else -> Result.Error("resposta $c2") }
         } catch (e: Exception) {
             Result.Error(e.javaClass.simpleName)
         } finally { runCatching { sock?.close() } }
