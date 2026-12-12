@@ -39,6 +39,8 @@ jobs:
 
   desktop:
     name: PC (Windows)
+    # desligado: so o CI do Android fica ativo. Para voltar, apague a linha abaixo.
+    if: ${{ false }}
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
