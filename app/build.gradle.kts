@@ -35,8 +35,9 @@ android {
     }
     signingConfigs {
         create("local") {
-            // keystore de debug padrao do Android: suficiente para sideload
-            storeFile = file(System.getProperty("user.home") + "/.android/debug.keystore")
+            // chave fixa do projeto (so para sideload, senha "android"): todo build (GitHub ou PC) sai com a mesma
+            // assinatura e instala por cima do anterior sem desinstalar (desinstalar apagava o que o app aprendeu)
+            storeFile = file("simplecam-debug.keystore")
             storePassword = "android"
             keyAlias = "androiddebugkey"
             keyPassword = "android"
@@ -49,6 +50,7 @@ android {
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
             signingConfig = signingConfigs.getByName("local")
         }
+        debug { signingConfig = signingConfigs.getByName("local") }
     }
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17

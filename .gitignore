@@ -3,6 +3,7 @@ build/
 local.properties
 *.jks
 *.keystore
+!app/simplecam-debug.keystore
 .idea/
 cameras.json
 SimpleCam.apk

@@ -18,13 +18,7 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
       - name: Versao
         run: echo "APP_VERSION=$(grep '^simplecam.version=' gradle.properties | cut -d= -f2)" >> $GITHUB_ENV
-      # Mesma chave de debug dos builds locais (guardada como segredo do repositorio), para que o APK do
-      # GitHub e o do PC se instalem um por cima do outro sem desinstalar. Sem o segredo usa a chave padrao do runner.
-      - name: Chave de assinatura unica
-        env:
-          KS: ${{ secrets.DEBUG_KEYSTORE_B64 }}
-        run: |
-          if [ -n "$KS" ]; then mkdir -p ~/.android && echo "$KS" | base64 -d > ~/.android/debug.keystore; fi
+      # A assinatura vem da chave fixa do projeto (app/simplecam-debug.keystore): todo APK instala por cima do anterior.
       - name: Testes unitarios (core, shared)
         run: chmod +x gradlew && ./gradlew --no-daemon :core:test :shared:desktopTest
       - name: "Gerar APK (debug, ja assinado - instala direto)"
