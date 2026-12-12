@@ -32,12 +32,24 @@ class CameraSupervisor(private val platform: Platform, private val maxCameras: I
         }
 
         private fun octet(ip: String) = ip.substringAfterLast('.').toIntOrNull() ?: 0
+
+        fun knownPasswords(platform: Platform): List<String> =
+            (platform.pref(PREF_PASSWORDS) ?: "").split('\n').filter { it.isNotEmpty() }
+
+        /** Guarda senhas que funcionam/funcionaram: nunca se perdem, mesmo se a lista de cameras for apagada. */
+        fun rememberPasswords(platform: Platform, passwords: List<String>) {
+            val known = knownPasswords(platform)
+            val add = passwords.filter { it.isNotEmpty() && it !in known }
+            if (add.isNotEmpty()) platform.setPref(PREF_PASSWORDS, (known + add).takeLast(8).joinToString("\n"))
+        }
     }
 
     private val clock = TimeSource.Monotonic.markNow()
     private fun now() = clock.elapsedNow().inWholeMilliseconds
 
-    private val _cameras = MutableStateFlow(Config.parseOrEmpty(platform.loadConfig()).take(maxCameras))
+    private val _cameras = MutableStateFlow(Config.parseOrEmpty(platform.loadConfig()).take(maxCameras).also { cams ->
+        rememberPasswords(platform, cams.map { it.password }) // a senha da configuracao antiga (digitada a mao) fica guardada
+    })
     /** Cameras em uso agora (muda quando a busca acha um IP novo). */
     val cameras: StateFlow<List<CameraCfg>> = _cameras
 
@@ -105,11 +117,12 @@ class CameraSupervisor(private val platform: Platform, private val maxCameras: I
         val live = cams.filterIndexed { i, _ -> health.getOrElse(i) { false } }.associateBy { it.ip }
         val found = linkedMapOf<String, CameraFound>()
         val wrongPassword = mutableListOf<String>()
+        val noAnswer = mutableListOf<String>()
         for (ip in synchronized(open) { open.toList() }.sortedBy { octet(it) }) {
             val cur = live[ip]
             if (cur != null) { found[ip] = CameraFound(ip, cur.user, cur.password); continue } // ja funcionando: nem confere
             when (val p = findPassword(ip, cams)) {
-                null -> {}
+                null -> noAnswer += ip
                 WRONG -> wrongPassword += ip
                 else -> found[ip] = CameraFound(ip, Config.DEFAULT_USER, p)
             }
@@ -117,11 +130,13 @@ class CameraSupervisor(private val platform: Platform, private val maxCameras: I
         // camera ao vivo que a varredura nao viu (timeout curto): continua
         for (c in live.values) if (c.ip !in found) found[c.ip] = CameraFound(c.ip, c.user, c.password)
 
+        // sem camera utilizavel: mostra o que a busca viu (rede varrida, quem tem a porta 554 aberta), para diagnosticar
+        val nets = runCatching { platform.networks() }.getOrDefault(emptyList()).joinToString().ifEmpty { "?" }
         _status.value = when {
             found.isNotEmpty() -> ""
-            wrongPassword.isNotEmpty() -> "Câmera encontrada em ${wrongPassword.joinToString()}, mas nenhuma senha conhecida funcionou."
-            cams.isEmpty() -> "Nenhuma câmera encontrada. Procurando de novo…"
-            else -> ""
+            wrongPassword.isNotEmpty() -> "Câmera em ${wrongPassword.joinToString()}, mas nenhuma senha conhecida funcionou."
+            noAnswer.isNotEmpty() -> "Procurando câmeras… rede $nets\nPorta 554 aberta em ${noAnswer.joinToString()}, mas não respondeu como câmera."
+            else -> "Procurando câmeras… rede $nets\nNenhum aparelho com a porta 554 aberta."
         }
         if (found.isEmpty()) return false // nada na rede agora (camera reiniciando?): mantem as atuais tentando
 
@@ -142,7 +157,7 @@ class CameraSupervisor(private val platform: Platform, private val maxCameras: I
 
     /** Senha que a camera aceita; null = nao e camera (ou nao respondeu); [WRONG] = camera, mas nenhuma senha serve. */
     private fun findPassword(ip: String, cams: List<CameraCfg>): String? {
-        val known = (platform.pref(PREF_PASSWORDS) ?: "").split('\n').filter { it.isNotEmpty() }
+        val known = knownPasswords(platform)
         val candidates = LinkedHashSet<String>().apply {
             cams.firstOrNull { it.ip == ip }?.let { add(it.password) }
             cams.forEach { add(it.password) }
@@ -151,14 +166,14 @@ class CameraSupervisor(private val platform: Platform, private val maxCameras: I
             addAll(FACTORY_PASSWORDS)
         }
         var anyAnswer = false
+        var errors = 0
         for (p in candidates) {
-            when (platform.auth(ip, p)) {
-                Auth.OK -> {
-                    if (p.isNotEmpty() && p !in known) platform.setPref(PREF_PASSWORDS, (known + p).takeLast(8).joinToString("\n"))
-                    return p
-                }
+            var r = platform.auth(ip, p)
+            if (r == Auth.ERROR) { Thread.sleep(1500); r = platform.auth(ip, p) } // camera ocupada/lenta: tenta de novo
+            when (r) {
+                Auth.OK -> { rememberPasswords(platform, listOf(p)); return p }
                 Auth.BAD_PASSWORD -> anyAnswer = true
-                Auth.ERROR -> if (!anyAnswer) return null // nem respondeu como camera: nao insiste
+                Auth.ERROR -> if (!anyAnswer || ++errors >= 2) return if (anyAnswer) WRONG else null // nao respondeu como camera
             }
         }
         return if (anyAnswer) WRONG else null

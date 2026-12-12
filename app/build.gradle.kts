@@ -12,6 +12,13 @@ val localProps = Properties().apply {
     if (f.exists()) f.inputStream().use { load(it) }
 }
 
+// versao em gradle.properties (simplecam.version); o numero do build vem do GitHub Actions (local = "local")
+val appVersion = providers.gradleProperty("simplecam.version").get()
+val buildNumber = System.getenv("GITHUB_RUN_NUMBER") ?: "local"
+val appVersionCode = appVersion.split(".").map { it.toInt() }.let { (a, b, c) -> a * 10000 + b * 100 + c }
+
+base { archivesName.set("SimpleCam-v$appVersion") } // APK: SimpleCam-v1.1.0-debug.apk
+
 android {
     namespace = "com.silas.simplecam"
     compileSdk = 35
@@ -19,8 +26,10 @@ android {
         applicationId = "com.silas.simplecam"
         minSdk = 21
         targetSdk = 34
-        versionCode = 1
-        versionName = "1.0"
+        // versionCode vem so da versao (nao do numero do build): APK do GitHub e do PC instalam um por cima do outro
+        versionCode = appVersionCode
+        versionName = appVersion
+        buildConfigField("String", "BUILD_NUMBER", "\"$buildNumber\"")
         buildConfigField("String", "DEFAULT_PASSWORD", "\"" + localProps.getProperty("camera.password", "").replace("\\", "\\\\").replace("\"", "\\\"") + "\"")
         ndk { abiFilters += listOf("armeabi-v7a", "arm64-v8a", "x86", "x86_64") } // x86/x86_64: emuladores
     }

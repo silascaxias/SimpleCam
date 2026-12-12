@@ -17,6 +17,7 @@ class AndroidPlatform(private val activity: Activity) : Platform {
     override val name = "Android"
     override val ioDispatcher: CoroutineDispatcher = Dispatchers.IO
     override val defaultPassword: String get() = BuildConfig.DEFAULT_PASSWORD
+    override val version: String get() = "v${BuildConfig.VERSION_NAME} (build ${BuildConfig.BUILD_NUMBER})"
 
     /** cameras.json externo (adb) tem prioridade; senao o salvo pela tela de configuracao. */
     override fun loadConfig(): String? {
@@ -40,6 +41,8 @@ class AndroidPlatform(private val activity: Activity) : Platform {
     override fun scan(onFound: (String) -> Unit, onProgress: (Int) -> Unit, cancelled: () -> Boolean) =
         Scanner.scan(onFound = onFound, onProgress = onProgress, cancelled = cancelled)
 
+    override fun networks(): List<String> = runCatching { Scanner.networks() }.getOrDefault(emptyList())
+
     override fun auth(ip: String, password: String): Auth =
         when (RtspAuth.check(ip, 554, Config.DEFAULT_USER, password, "onvif2")) {
             is RtspAuth.Result.Ok -> Auth.OK
@@ -51,6 +54,7 @@ class AndroidPlatform(private val activity: Activity) : Platform {
 
     override fun diagnostics(): String {
         val sb = StringBuilder()
+        sb.append("SimpleCam $version\n")
         sb.append("${Build.MANUFACTURER} ${Build.MODEL}\nAndroid ${Build.VERSION.RELEASE} (API ${Build.VERSION.SDK_INT})\n")
         sb.append("CPU: ${Build.SUPPORTED_ABIS.joinToString()}\n")
         val dm = activity.resources.displayMetrics

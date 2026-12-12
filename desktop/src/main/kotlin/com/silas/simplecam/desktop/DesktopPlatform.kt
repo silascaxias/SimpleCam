@@ -20,6 +20,7 @@ class DesktopPlatform(private val onExit: () -> Unit) : Platform {
     override val name = "PC"
     override val ioDispatcher: CoroutineDispatcher = Dispatchers.IO
     override val defaultPassword: String get() = System.getProperty("simplecam.password") ?: ""
+    override val version: String get() = "v${System.getProperty("simplecam.version") ?: "?"} (build ${System.getProperty("simplecam.build") ?: "local"})"
 
     override fun loadConfig(): String? = if (cfgFile.exists()) cfgFile.readText() else null
     override fun saveConfig(json: String) { cfgFile.writeText(json) }
@@ -33,6 +34,8 @@ class DesktopPlatform(private val onExit: () -> Unit) : Platform {
     override fun scan(onFound: (String) -> Unit, onProgress: (Int) -> Unit, cancelled: () -> Boolean) =
         Scanner.scan(onFound = onFound, onProgress = onProgress, cancelled = cancelled)
 
+    override fun networks(): List<String> = runCatching { Scanner.networks() }.getOrDefault(emptyList())
+
     override fun auth(ip: String, password: String): Auth =
         when (RtspAuth.check(ip, 554, Config.DEFAULT_USER, password, "onvif2")) {
             is RtspAuth.Result.Ok -> Auth.OK
@@ -42,6 +45,7 @@ class DesktopPlatform(private val onExit: () -> Unit) : Platform {
 
     override fun diagnostics(): String {
         val sb = StringBuilder()
+        sb.append("SimpleCam $version\n")
         sb.append("${System.getProperty("os.name")} ${System.getProperty("os.version")} (${System.getProperty("os.arch")})\n")
         sb.append("Java ${System.getProperty("java.version")} · ${Runtime.getRuntime().availableProcessors()} núcleos\n")
         runCatching {

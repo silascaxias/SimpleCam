@@ -12,6 +12,8 @@ interface Platform {
     val ioDispatcher: CoroutineDispatcher
     /** Senha embutida no build (local.properties; pode ser vazia): uma das tentadas pela busca automatica. */
     val defaultPassword: String
+    /** Versao do app para mostrar na tela (ex.: "v1.1.0 (build 12)"). */
+    val version: String
 
     fun loadConfig(): String?
     fun saveConfig(json: String)
@@ -22,6 +24,9 @@ interface Platform {
 
     /** Procura cameras na rede local. Bloqueante. Devolve false se nao ha rede. */
     fun scan(onFound: (String) -> Unit, onProgress: (Int) -> Unit, cancelled: () -> Boolean): Boolean
+
+    /** Redes locais que a busca varre (ex.: "192.168.99.x"), para mostrar na tela. */
+    fun networks(): List<String> = emptyList()
 
     /** Confere usuario/senha no IP com um RTSP DESCRIBE. Bloqueante. */
     fun auth(ip: String, password: String): Auth

@@ -73,6 +73,8 @@ fun SetupScreen(platform: Platform, onDone: () -> Unit, onDiagnostics: () -> Uni
         ) {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 Text("SimpleCam", color = MUTED, fontSize = 16.sp, fontWeight = FontWeight.Medium)
+                Spacer(Modifier.size(S1))
+                Text(platform.version, color = MUTED, fontSize = 14.sp)
             }
             Column(
                 Modifier.widthIn(max = 560.dp).fillMaxWidth().heightIn(min = minH - 48.dp),
@@ -100,7 +102,10 @@ fun SetupScreen(platform: Platform, onDone: () -> Unit, onDiagnostics: () -> Uni
                 Spacer(Modifier.height(S2))
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(S2)) {
                     // esquece as cameras atuais: a busca comeca do zero (as senhas que ja funcionaram continuam guardadas)
-                    ActionButton("Buscar de novo", { cams = emptyList(); persist(emptyList()); onDone() }, Modifier.weight(1f))
+                    ActionButton("Buscar de novo", {
+                        CameraSupervisor.rememberPasswords(platform, cams.map { it.password })
+                        cams = emptyList(); persist(emptyList()); onDone()
+                    }, Modifier.weight(1f))
                     ActionButton("Sair", platform::exit, Modifier.weight(1f), DANGER)
                 }
             }

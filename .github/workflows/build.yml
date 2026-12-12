@@ -16,6 +16,8 @@ jobs:
           distribution: temurin
           java-version: '17'
       - uses: gradle/actions/setup-gradle@v4
+      - name: Versao
+        run: echo "APP_VERSION=$(grep '^simplecam.version=' gradle.properties | cut -d= -f2)" >> $GITHUB_ENV
       # Mesma chave de debug dos builds locais (guardada como segredo do repositorio), para que o APK do
       # GitHub e o do PC se instalem um por cima do outro sem desinstalar. Sem o segredo usa a chave padrao do runner.
       - name: Chave de assinatura unica
@@ -31,7 +33,7 @@ jobs:
       # Por isso o APK sai SEM a senha da camera (campo vazio; preencha na tela de configuracao do app).
       - uses: actions/upload-artifact@v4
         with:
-          name: SimpleCam-android-debug
+          name: SimpleCam-android-v${{ env.APP_VERSION }}-build${{ github.run_number }}
           path: app/build/outputs/apk/debug/*.apk
           retention-days: 30
 
@@ -45,10 +47,13 @@ jobs:
           distribution: temurin
           java-version: '17'
       - uses: gradle/actions/setup-gradle@v4
+      - name: Versao
+        shell: bash
+        run: echo "APP_VERSION=$(grep '^simplecam.version=' gradle.properties | cut -d= -f2)" >> $GITHUB_ENV
       - name: "Gerar o programa do PC (pasta com SimpleCam.exe, sem instalar)"
         run: ./gradlew --no-daemon :desktop:createDistributable
       - uses: actions/upload-artifact@v4
         with:
-          name: SimpleCam-pc-windows
+          name: SimpleCam-pc-windows-v${{ env.APP_VERSION }}-build${{ github.run_number }}
           path: desktop/build/compose/binaries/main/app/SimpleCam
           retention-days: 30

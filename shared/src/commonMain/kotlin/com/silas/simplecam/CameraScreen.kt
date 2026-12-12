@@ -87,7 +87,9 @@ fun CameraScreen(
     val uis = engines.map { it.ui.collectAsState().value }
     val anyAudioOption = cameras.any { it.audio }
     val showInfo = cameras.any { it.showInfo }
-    val label = uis.firstOrNull { it.label.isNotEmpty() }?.label ?: status
+    val engineLabel = uis.firstOrNull { it.label.isNotEmpty() }?.label ?: ""
+    // a mensagem da busca aparece junto (ex.: camera antiga reconectando enquanto procura o IP novo)
+    val label = listOf(engineLabel, status).filter { it.isNotEmpty() }.joinToString("\n\n")
 
     BoxWithConstraints(
         modifier.fillMaxSize().background(Color.Black)
