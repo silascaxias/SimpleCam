@@ -14,11 +14,12 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateMapOf
+import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
-import kotlinx.coroutines.delay
 
 private enum class Screen { Camera, Setup, Diag }
 
@@ -29,6 +30,7 @@ class MainActivity : ComponentActivity() {
     private var wakeLock: PowerManager.WakeLock? = null
     private var engines: List<AndroidCameraEngine> = emptyList()
     private var cameraShown = false
+    @Volatile private var visible = false // em primeiro plano (a busca automatica pausa em segundo plano)
 
     override fun onCreate(b: Bundle?) {
         super.onCreate(b)
@@ -39,9 +41,8 @@ class MainActivity : ComponentActivity() {
 
     @Composable
     private fun App() {
-        var screen by remember { mutableStateOf(if (platform.loadConfig() == null) Screen.Setup else Screen.Camera) }
-        var error by remember { mutableStateOf<String?>(null) }
-        val hasConfig = platform.loadConfig() != null
+        // sempre abre na camera: a busca automatica acha as cameras sozinha (nao ha IP nem senha para preencher)
+        var screen by remember { mutableStateOf(Screen.Camera) }
         cameraShown = screen == Screen.Camera
         LaunchedEffect(screen) { // a camera e sempre na horizontal; as outras telas seguem o sensor
             requestedOrientation = if (screen == Screen.Camera) ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
@@ -49,38 +50,36 @@ class MainActivity : ComponentActivity() {
         }
         when (screen) {
             Screen.Setup -> {
-                BackHandler(enabled = hasConfig) { screen = Screen.Camera }
-                SetupScreen(platform, error, onDone = { error = null; screen = Screen.Camera }, onDiagnostics = { screen = Screen.Diag })
+                BackHandler { screen = Screen.Camera }
+                SetupScreen(platform, onDone = { screen = Screen.Camera }, onDiagnostics = { screen = Screen.Diag })
             }
             Screen.Diag -> {
                 BackHandler { screen = Screen.Setup }
                 DiagScreen(remember { platform.diagnostics() }) { screen = Screen.Setup }
             }
-            Screen.Camera -> CameraHost(onSettings = { screen = Screen.Setup }, onFatal = { msg -> error = msg; screen = Screen.Setup })
+            Screen.Camera -> CameraHost(onSettings = { screen = Screen.Setup })
         }
     }
 
     @Composable
-    private fun CameraHost(onSettings: () -> Unit, onFatal: (String) -> Unit) {
+    private fun CameraHost(onSettings: () -> Unit) {
         BackHandler { } // modo quiosque: Voltar nao sai; a saida e pela configuracao
-        val cams = remember { runCatching { Config.parse(platform.loadConfig() ?: "") }.getOrDefault(emptyList()) }
-        if (cams.isEmpty()) { LaunchedEffect(Unit) { onFatal("Nenhuma câmera configurada.") }; return }
-        val failed = remember { mutableStateMapOf<Int, String>() }
-        val list = remember(cams) {
-            cams.mapIndexed { i, c ->
-                AndroidCameraEngine(c, cams.size, platform.sharedPrefs()) { bad, msg -> if (bad) failed[i] = msg else failed.remove(i) }
-            }
-        }
-        DisposableEffect(list) { engines = list; onDispose { engines.forEach { it.dispose() }; engines = emptyList() } }
-        // so volta para a configuracao quando TODAS as cameras falham; se uma se recupera, cancela
-        val fatal = if (failed.size == list.size) failed.values.firstOrNull() else null
-        LaunchedEffect(fatal) { if (fatal != null) { delay(6000); onFatal(fatal) } }
+        val sup = remember { CameraSupervisor(platform) }
+        val cams by sup.cameras.collectAsState()
+        val generation by sup.generation.collectAsState()
+        val status by sup.status.collectAsState()
+        // camera nova (IP mudou) ou travada ha muito tempo: motores e telas de video novos, como reabrir o app
+        val list = remember(cams, generation) { cams.map { AndroidCameraEngine(it, cams.size, platform.sharedPrefs()) } }
+        DisposableEffect(list) { engines = list; onDispose { list.forEach { it.dispose() }; if (engines === list) engines = emptyList() } }
+        SideEffect { sup.health = { list.map { it.ui.value.live } } }
+        LaunchedEffect(sup) { sup.active = { visible }; sup.run() } // procura em loop enquanto esta tela existe
 
-        CameraScreen(platform, cams, list, AndroidVideoLayer, onSettings = onSettings)
+        key(cams, generation) { CameraScreen(platform, cams, list, AndroidVideoLayer, onSettings = onSettings, status = status) }
     }
 
     override fun onStart() {
         super.onStart()
+        visible = true
         immersive()
         val wm = applicationContext.getSystemService(Context.WIFI_SERVICE) as WifiManager
         wifiLock = wm.createWifiLock(WifiManager.WIFI_MODE_FULL_HIGH_PERF, "simplecam").apply { acquire() }
@@ -90,6 +89,7 @@ class MainActivity : ComponentActivity() {
     }
 
     override fun onStop() {
+        visible = false
         engines.forEach { it.stop() }
         wifiLock?.release(); wakeLock?.release()
         super.onStop()

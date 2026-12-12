@@ -55,10 +55,14 @@ fun CameraScreen(
     cycleTick: Int = 0,                    // incrementar pede para trocar o modo (menu do PC)
     onModesChange: (List<Int>) -> Unit = {},
     iconSize: androidx.compose.ui.unit.Dp = 44.dp,
+    status: String = "",                   // mensagem da busca automatica (sem camera ainda, senha, ...)
 ) {
     var muted by remember { mutableStateOf(true) } // o som sempre comeca desligado
     val modes = remember(cameras) {
-        mutableStateListOf<Int>().apply { cameras.forEach { add(platform.pref("dualMode_${it.ip}")?.toIntOrNull() ?: defaultMode) } }
+        // guardado pela posicao (o IP pode mudar sozinho); o antigo por IP vale como valor inicial
+        mutableStateListOf<Int>().apply {
+            cameras.forEachIndexed { i, c -> add((platform.pref("dualMode_$i") ?: platform.pref("dualMode_${c.ip}"))?.toIntOrNull() ?: defaultMode) }
+        }
     }
 
     DisposableEffect(engines) {
@@ -70,7 +74,7 @@ fun CameraScreen(
         for (i in modes.indices) {
             val cur = if (modes[i] < 0) 0 else modes[i]
             modes[i] = DualLayout.next(cur)
-            platform.setPref("dualMode_${cameras[i].ip}", modes[i].toString())
+            platform.setPref("dualMode_$i", modes[i].toString())
         }
     }
 
@@ -83,7 +87,7 @@ fun CameraScreen(
     val uis = engines.map { it.ui.collectAsState().value }
     val anyAudioOption = cameras.any { it.audio }
     val showInfo = cameras.any { it.showInfo }
-    val label = uis.firstOrNull { it.label.isNotEmpty() }?.label ?: ""
+    val label = uis.firstOrNull { it.label.isNotEmpty() }?.label ?: status
 
     BoxWithConstraints(
         modifier.fillMaxSize().background(Color.Black)

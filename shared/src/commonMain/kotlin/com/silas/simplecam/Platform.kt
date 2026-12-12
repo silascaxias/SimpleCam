@@ -10,7 +10,7 @@ interface Platform {
     val name: String
     /** Dispatcher para trabalho bloqueante (rede, disco). */
     val ioDispatcher: CoroutineDispatcher
-    /** Senha pre-preenchida na configuracao (vem do local.properties no build; pode ser vazia). */
+    /** Senha embutida no build (local.properties; pode ser vazia): uma das tentadas pela busca automatica. */
     val defaultPassword: String
 
     fun loadConfig(): String?
@@ -23,8 +23,8 @@ interface Platform {
     /** Procura cameras na rede local. Bloqueante. Devolve false se nao ha rede. */
     fun scan(onFound: (String) -> Unit, onProgress: (Int) -> Unit, cancelled: () -> Boolean): Boolean
 
-    /** Confere a senha no IP. null = ok; senao a mensagem de erro. Bloqueante. */
-    fun checkPassword(ip: String, password: String): String?
+    /** Confere usuario/senha no IP com um RTSP DESCRIBE. Bloqueante. */
+    fun auth(ip: String, password: String): Auth
 
     /** Texto do diagnostico do aparelho (decodificadores, tela, ...). */
     fun diagnostics(): String
@@ -33,13 +33,19 @@ interface Platform {
     fun exit()
 }
 
+/** Resultado da conferencia da senha numa camera. */
+enum class Auth { OK, BAD_PASSWORD, ERROR }
+
 /** Estado exibido por cima do video de uma camera. */
 data class EngineUi(
     val label: String = "",        // mensagem central ("reconectando...", motivo da falha)
     val badge: String = "",        // "SD" ou "HD"
     val hasAudio: Boolean = false, // a camera esta mandando audio
     val rendered: Boolean = false, // ja mostrou imagem
-)
+) {
+    /** Mostrando video ao vivo agora (sem mensagem de conexao/reconexao por cima). */
+    val live: Boolean get() = rendered && label.isEmpty()
+}
 
 /** Uma camera ligada: cuida da rede, do decodificador e da reconexao. Implementado por plataforma. */
 interface CameraEngine {

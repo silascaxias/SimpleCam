@@ -1,0 +1,166 @@
+package com.silas.simplecam
+
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.withContext
+import kotlin.time.TimeSource
+
+/**
+ * Busca automatica: o app nao pede IP nem senha. Fica em loop procurando as cameras na rede, confere a senha sozinho
+ * (senhas ja usadas, a do build e as de fabrica) e troca o IP quando a camera volta com outro (queda de energia/internet).
+ * Se as cameras ficam muito tempo sem imagem, recria tudo do zero (como fechar e abrir o app).
+ */
+class CameraSupervisor(private val platform: Platform, private val maxCameras: Int = MAX) {
+    companion object {
+        const val MAX = 2
+        /** Senhas de fabrica comuns, tentadas depois das ja conhecidas. */
+        val FACTORY_PASSWORDS = listOf("", "admin", "123456", "888888", "12345", "123")
+        private const val PREF_PASSWORDS = "knownPasswords"
+
+        /**
+         * Nova lista de IPs: cada camera que continua na rede fica na mesma posicao; uma que sumiu cede a posicao
+         * para uma camera nova (o mesmo aparelho que voltou com outro IP). Sem camera nova, a antiga fica (pode estar
+         * so reiniciando).
+         */
+        fun merge(current: List<String>, found: List<String>, max: Int = MAX): List<String> {
+            val fresh = found.filter { it !in current }.toMutableList()
+            val out = current.map { ip -> if (ip in found) ip else fresh.removeFirstOrNull() ?: ip }.toMutableList()
+            out += fresh
+            return out.distinct().take(max)
+        }
+
+        private fun octet(ip: String) = ip.substringAfterLast('.').toIntOrNull() ?: 0
+    }
+
+    private val clock = TimeSource.Monotonic.markNow()
+    private fun now() = clock.elapsedNow().inWholeMilliseconds
+
+    private val _cameras = MutableStateFlow(Config.parseOrEmpty(platform.loadConfig()).take(maxCameras))
+    /** Cameras em uso agora (muda quando a busca acha um IP novo). */
+    val cameras: StateFlow<List<CameraCfg>> = _cameras
+
+    private val _generation = MutableStateFlow(0)
+    /** Muda quando as cameras devem ser recriadas do zero (mesmo IP, mas presas sem imagem). */
+    val generation: StateFlow<Int> = _generation
+
+    private val _status = MutableStateFlow("")
+    /** Mensagem da busca para mostrar na tela ("procurando câmeras…"); vazia quando esta tudo bem. */
+    val status: StateFlow<String> = _status
+
+    /** O app informa: cada camera (na ordem de [cameras]) esta mostrando video ao vivo? */
+    var health: () -> List<Boolean> = { emptyList() }
+
+    /** false = app em segundo plano: nao procura nem reinicia nada. */
+    var active: () -> Boolean = { true }
+
+    /** Loop da busca; roda ate a coroutine ser cancelada (sair da tela da camera). */
+    suspend fun run() = withContext(platform.ioDispatcher) {
+        var lastScan = -1L
+        var badSince = 0L
+        var lastRestart = now()
+        if (_cameras.value.isEmpty()) _status.value = "Procurando câmeras na rede…"
+        while (isActive) {
+            if (!active()) { badSince = 0; delay(2000); continue }
+            val cams = _cameras.value
+            val h = health()
+            val allLive = cams.isNotEmpty() && h.size == cams.size && h.all { it }
+            val t = now()
+            if (allLive) badSince = 0 else if (badSince == 0L) badSince = t
+            val badFor = if (badSince == 0L) 0L else t - badSince
+            val sinceScan = if (lastScan < 0) Long.MAX_VALUE else t - lastScan
+
+            val due = when {
+                cams.isEmpty() -> sinceScan >= 5_000                         // nenhuma camera: procura sem parar
+                !allLive -> badFor >= 10_000 && sinceScan >= 10_000          // alguma sem imagem: o IP pode ter mudado
+                cams.size < maxCameras -> sinceScan >= 60_000                // tudo ok: de vez em quando procura outra
+                else -> sinceScan >= 5 * 60_000
+            }
+            if (due) {
+                val changed = scanOnce(cams, h)
+                lastScan = now()
+                if (changed) { badSince = 0; lastRestart = now() }
+            }
+            // mesmo IP, mas sem imagem ha muito tempo (ex.: voltou a energia e o video travou): recria tudo
+            if (cams.isNotEmpty() && badFor >= 45_000 && now() - lastRestart >= 45_000 && _cameras.value === cams) {
+                _generation.value = _generation.value + 1
+                lastRestart = now(); badSince = now()
+            }
+            delay(2000)
+        }
+    }
+
+    /** Uma varredura. true = a lista de cameras mudou. */
+    private fun scanOnce(cams: List<CameraCfg>, health: List<Boolean>): Boolean {
+        if (cams.isEmpty()) _status.value = "Procurando câmeras na rede…"
+        val open = mutableListOf<String>()
+        val hadNet = try {
+            platform.scan(onFound = { ip -> synchronized(open) { open.add(ip) } }, onProgress = {}, cancelled = { !active() })
+        } catch (e: Exception) { false }
+        if (!hadNet) {
+            if (cams.isEmpty()) _status.value = "Sem rede. Procurando de novo…"
+            return false
+        }
+        val live = cams.filterIndexed { i, _ -> health.getOrElse(i) { false } }.associateBy { it.ip }
+        val found = linkedMapOf<String, CameraFound>()
+        val wrongPassword = mutableListOf<String>()
+        for (ip in synchronized(open) { open.toList() }.sortedBy { octet(it) }) {
+            val cur = live[ip]
+            if (cur != null) { found[ip] = CameraFound(ip, cur.user, cur.password); continue } // ja funcionando: nem confere
+            when (val p = findPassword(ip, cams)) {
+                null -> {}
+                WRONG -> wrongPassword += ip
+                else -> found[ip] = CameraFound(ip, Config.DEFAULT_USER, p)
+            }
+        }
+        // camera ao vivo que a varredura nao viu (timeout curto): continua
+        for (c in live.values) if (c.ip !in found) found[c.ip] = CameraFound(c.ip, c.user, c.password)
+
+        _status.value = when {
+            found.isNotEmpty() -> ""
+            wrongPassword.isNotEmpty() -> "Câmera encontrada em ${wrongPassword.joinToString()}, mas nenhuma senha conhecida funcionou."
+            cams.isEmpty() -> "Nenhuma câmera encontrada. Procurando de novo…"
+            else -> ""
+        }
+        if (found.isEmpty()) return false // nada na rede agora (camera reiniciando?): mantem as atuais tentando
+
+        val ips = merge(cams.map { it.ip }, found.keys.toList(), maxCameras)
+        val next = ips.map { ip ->
+            found[ip] ?: cams.first { it.ip == ip }.let { CameraFound(it.ip, it.user, it.password) }
+        }
+        val same = next.map { it.ip to it.password } == cams.map { it.ip to it.password }
+        if (same) return false
+        val opt = Config.options(platform.loadConfig() ?: "")
+        val json = Config.toJson(next, opt)
+        platform.saveConfig(json)
+        _cameras.value = Config.parseOrEmpty(json)
+        return true
+    }
+
+    private val WRONG = "\u0000wrong"
+
+    /** Senha que a camera aceita; null = nao e camera (ou nao respondeu); [WRONG] = camera, mas nenhuma senha serve. */
+    private fun findPassword(ip: String, cams: List<CameraCfg>): String? {
+        val known = (platform.pref(PREF_PASSWORDS) ?: "").split('\n').filter { it.isNotEmpty() }
+        val candidates = LinkedHashSet<String>().apply {
+            cams.firstOrNull { it.ip == ip }?.let { add(it.password) }
+            cams.forEach { add(it.password) }
+            addAll(known)
+            add(platform.defaultPassword)
+            addAll(FACTORY_PASSWORDS)
+        }
+        var anyAnswer = false
+        for (p in candidates) {
+            when (platform.auth(ip, p)) {
+                Auth.OK -> {
+                    if (p.isNotEmpty() && p !in known) platform.setPref(PREF_PASSWORDS, (known + p).takeLast(8).joinToString("\n"))
+                    return p
+                }
+                Auth.BAD_PASSWORD -> anyAnswer = true
+                Auth.ERROR -> if (!anyAnswer) return null // nem respondeu como camera: nao insiste
+            }
+        }
+        return if (anyAnswer) WRONG else null
+    }
+}

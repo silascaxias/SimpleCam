@@ -6,6 +6,9 @@ Um so projeto Kotlin Multiplatform: as telas (configuracao, camera, diagnostico)
 - **Camera dupla** (1 IP, 2 lentes empilhadas no mesmo quadro): modos lado a lado, empilhadas, sobreposta e invertida.
 - **Tela limpa**: so o video e a engrenagem. O icone de volume so existe se a opcao **Som** estiver ligada (comeca sempre mudo).
 - **SD/HD** pelo indicador (opcional); UDP/TCP e decoder de hardware/software o app escolhe sozinho.
+- **Busca automatica**: nao pede IP nem senha. Fica em loop procurando as cameras na rede (porta 554), confere a senha
+  sozinho e, se a camera voltar com outro IP (queda de energia/internet), troca para o IP novo. Se a imagem ficar
+  travada sem voltar, recria a conexao do zero sozinho.
 
 ## Estrutura
 
@@ -36,15 +39,18 @@ Janela sem borda, sempre no topo: arraste (gruda no canto), bordas ou roda do mo
 alterna pequeno/grande, botao direito abre o menu (canto, modo, qualidade, opacidade, clicar atraves, travar,
 configuracoes). Icone da bandeja: unico jeito de desligar o "clicar atraves". Dados em `~/.simplecam`.
 
-## Senha padrao da camera
+## Senha da camera (automatica)
 
-Para o app ja vir com a senha preenchida, crie/edite `local.properties` (fica fora do git):
+Nao ha campo de senha. A busca tenta, nesta ordem: as senhas que ja funcionaram neste aparelho (ficam guardadas),
+a senha embutida no build e algumas senhas de fabrica comuns. Para embutir a sua senha no build, crie/edite
+`local.properties` (fica fora do git):
 
 ```
 camera.password=SUA_SENHA
 ```
 
-Sem isso o campo de senha comeca vazio. Os builds do GitHub Actions saem sem a senha.
+Os builds do GitHub Actions saem sem a senha (o repositorio e publico). Num aparelho que ja usava o app a senha salva
+continua valendo; num aparelho novo, use um build local com `camera.password` ou coloque um `cameras.json` via adb.
 
 ## Notas
 - A camera pode limitar sessoes simultaneas: feche outros visualizadores se nao conectar.

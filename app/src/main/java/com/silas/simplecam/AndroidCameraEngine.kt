@@ -16,7 +16,6 @@ class AndroidCameraEngine(
     private val cfg: CameraCfg,
     private val total: Int,
     private val prefs: SharedPreferences,
-    private val onFail: (failed: Boolean, msg: String) -> Unit,
 ) : CameraEngine {
     private val tag = "SimpleCam"
     private val h = Handler(Looper.getMainLooper())
@@ -123,7 +122,7 @@ class AndroidCameraEngine(
                 h.post {
                     if (client === me.c) {
                         rendered = true; switching = false; transportFails = 0; delay = 6000L
-                        _ui.value = _ui.value.copy(label = "", rendered = true, badge = badge()); onFail(false, "")
+                        _ui.value = _ui.value.copy(label = "", rendered = true, badge = badge())
                     }
                 }
             },
@@ -184,14 +183,9 @@ class AndroidCameraEngine(
         if (maybeFallback(false)) { delay = 1000L; reconnect("trocando para SD\n(antes: ${if (cfg.showReason) chain(e) else "sem imagem em FHD"})"); return }
         if (cfg.split && !rendered && !curCfg.isSd(total)) { reconnect(why); return } // 1a falha em HD: tenta de novo antes de cair para SD
         if ((rendered || switching) && friendlyRetry(e)) { reconnect(if (cfg.showReason) chain(e) else e.javaClass.simpleName); return }
-        if (switching) { reconnect(why); return } // nunca volta para a configuracao no meio de uma troca
-        if (total > 1) { // com varias cameras, uma que falha tenta de novo sem derrubar as outras
-            onFail(true, friendly(e))
-            reconnect(why); return
-        }
-        running = false
-        setLabel("${cfg.name}\n$why\n\nVoltando para a configuração…")
-        onFail(true, friendly(e))
+        // nunca desiste nem volta para a configuracao: tenta de novo em loop. Se o IP mudou, a busca automatica
+        // (CameraSupervisor) acha a camera no IP novo e troca este motor por outro.
+        reconnect(why)
     }
 
     /** Falha de transporte (pacotes de video nao chegam por UDP, ou o SETUP por TCP foi recusado). */

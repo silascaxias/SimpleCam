@@ -40,11 +40,11 @@ class AndroidPlatform(private val activity: Activity) : Platform {
     override fun scan(onFound: (String) -> Unit, onProgress: (Int) -> Unit, cancelled: () -> Boolean) =
         Scanner.scan(onFound = onFound, onProgress = onProgress, cancelled = cancelled)
 
-    override fun checkPassword(ip: String, password: String): String? =
-        when (val r = RtspAuth.check(ip, 554, Config.DEFAULT_USER, password, "onvif2")) {
-            is RtspAuth.Result.Ok -> null
-            is RtspAuth.Result.BadCredentials -> "Senha incorreta."
-            is RtspAuth.Result.Error -> "Não foi possível verificar ($ip: ${r.msg}). Confira se é a câmera certa."
+    override fun auth(ip: String, password: String): Auth =
+        when (RtspAuth.check(ip, 554, Config.DEFAULT_USER, password, "onvif2")) {
+            is RtspAuth.Result.Ok -> Auth.OK
+            is RtspAuth.Result.BadCredentials -> Auth.BAD_PASSWORD
+            is RtspAuth.Result.Error -> Auth.ERROR
         }
 
     override fun exit() { activity.finishAffinity() }

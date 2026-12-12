@@ -59,6 +59,9 @@ data class CameraCfg(
     }
 }
 
+/** Uma camera achada na rede pela busca automatica, com a senha que ela aceitou. */
+data class CameraFound(val ip: String, val user: String, val password: String)
+
 /** Opcoes da tela de configuracao (valem para todas as cameras). */
 data class Options(val info: Boolean = false, val reason: Boolean = true, val audio: Boolean = false)
 
@@ -99,12 +102,19 @@ object Config {
         }.take(MAX_CAMERAS)
     }
 
+    /** Le a configuracao salva sem lancar excecao (texto vazio ou invalido = nenhuma camera). */
+    fun parseOrEmpty(text: String?): List<CameraCfg> = runCatching { parse(text ?: "") }.getOrDefault(emptyList())
+
     /** JSON salvo pela tela de configuracao (a camera dupla e sempre assumida). */
-    fun toJson(ips: List<String>, user: String, password: String, opt: Options): String {
-        val cams = JsonArray(ips.mapIndexed { i, ip ->
+    fun toJson(ips: List<String>, user: String, password: String, opt: Options): String =
+        toJson(ips.map { CameraFound(it, user, password) }, opt)
+
+    /** JSON com cada camera e a sua senha (a busca automatica pode achar cameras com senhas diferentes). */
+    fun toJson(found: List<CameraFound>, opt: Options): String {
+        val cams = JsonArray(found.mapIndexed { i, c ->
             buildJsonObject {
-                put("name", "Câmera ${i + 1}"); put("ip", ip); put("port", 554)
-                put("user", user); put("password", password)
+                put("name", "Câmera ${i + 1}"); put("ip", c.ip); put("port", 554)
+                put("user", c.user); put("password", c.password)
                 put("pathHd", "onvif1"); put("pathSd", "onvif2"); put("quality", "auto"); put("split", true)
             }
         })

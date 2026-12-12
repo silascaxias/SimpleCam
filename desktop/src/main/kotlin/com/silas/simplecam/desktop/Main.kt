@@ -3,6 +3,8 @@ package com.silas.simplecam.desktop
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
@@ -17,6 +19,7 @@ import androidx.compose.ui.window.application
 import androidx.compose.ui.window.rememberWindowState
 import com.silas.simplecam.CameraCfg
 import com.silas.simplecam.CameraScreen
+import com.silas.simplecam.CameraSupervisor
 import com.silas.simplecam.Config
 import com.silas.simplecam.DiagScreen
 import com.silas.simplecam.DualLayout
@@ -47,20 +50,19 @@ import kotlin.math.roundToInt
 fun main() = application {
     val platform = remember { DesktopPlatform { exitApplication() } }
     var configVersion by remember { mutableStateOf(0) }
-    var showSettings by remember { mutableStateOf(platform.loadConfig() == null) }
+    var showSettings by remember { mutableStateOf(false) } // nao ha IP nem senha para preencher: a busca e automatica
     var diag by remember { mutableStateOf(false) }
-    val cams = remember(configVersion) { runCatching { Config.parse(platform.loadConfig() ?: "") }.getOrDefault(emptyList()) }
 
-    if (cams.isNotEmpty()) key(configVersion) { CameraWindow(platform, cams) { showSettings = true } }
+    key(configVersion) { CameraWindow(platform) { showSettings = true } }
 
     if (showSettings) {
         Window(
-            onCloseRequest = { if (cams.isEmpty()) exitApplication() else { showSettings = false; diag = false } },
+            onCloseRequest = { showSettings = false; diag = false },
             title = "SimpleCam — Configuração",
             state = rememberWindowState(size = DpSize(1000.dp, 760.dp)),
         ) {
             if (diag) DiagScreen(remember { platform.diagnostics() }) { diag = false }
-            else SetupScreen(platform, null, onDone = { showSettings = false; configVersion++ }, onDiagnostics = { diag = true })
+            else SetupScreen(platform, onDone = { showSettings = false; configVersion++ }, onDiagnostics = { diag = true })
         }
     }
 }
@@ -72,10 +74,19 @@ private val CORNERS = listOf("top-left" to "Canto superior esquerdo", "top-right
     "bottom-left" to "Canto inferior esquerdo", "bottom-right" to "Canto inferior direito")
 
 @Composable
-private fun ApplicationScope.CameraWindow(platform: DesktopPlatform, cams: List<CameraCfg>, onSettings: () -> Unit) {
-    val engines = remember(cams) { cams.map { DesktopCameraEngine(it, cams.size, platform) } }
+private fun ApplicationScope.CameraWindow(platform: DesktopPlatform, onSettings: () -> Unit) {
+    // busca automatica: acha as cameras (e a senha) sozinha e troca o IP quando a camera volta com outro
+    val sup = remember { CameraSupervisor(platform) }
+    val cams by sup.cameras.collectAsState()
+    val generation by sup.generation.collectAsState()
+    val status by sup.status.collectAsState()
+    LaunchedEffect(sup) { sup.run() }
+    val engines = remember(cams, generation) { cams.map { DesktopCameraEngine(it, cams.size, platform) } }
+    SideEffect { sup.health = { engines.map { it.ui.value.live } } }
     // modo de exibicao de cada camera, ja lido das preferencias: a janela nasce com a proporcao certa
-    var modes by remember { mutableStateOf(cams.map { platform.pref("dualMode_${it.ip}")?.toIntOrNull() ?: 1 }) }
+    var modes by remember(cams) {
+        mutableStateOf(cams.mapIndexed { i, c -> (platform.pref("dualMode_$i") ?: platform.pref("dualMode_${c.ip}"))?.toIntOrNull() ?: 1 })
+    }
     var cycleTick by remember { mutableStateOf(0) }
     var opacity by remember { mutableStateOf(platform.pref("win.opacity")?.toFloatOrNull() ?: 1f) }
     var clickThrough by remember { mutableStateOf(platform.pref("win.clickthrough") == "1") }
@@ -87,7 +98,7 @@ private fun ApplicationScope.CameraWindow(platform: DesktopPlatform, cams: List<
     // proporcao da janela: a das lentes no modo atual (1 camera) ou as cameras lado a lado
     val aspect = remember(modes, n) {
         val a = cams.indices.map { DualLayout.aspect(modes.getOrElse(it) { 1 }.let { m -> if (m < 0) 1 else m }) }
-        if (n == 1) a[0] else a.sum()
+        if (n == 0) 16f / 9f else if (n == 1) a[0] else a.sum()
     }
 
     Window(
@@ -240,7 +251,7 @@ private fun ApplicationScope.CameraWindow(platform: DesktopPlatform, cams: List<
         CameraScreen(
             platform = platform, cameras = cams, engines = engines, video = DesktopVideoLayer,
             onSettings = onSettings, defaultMode = 1, showGear = false, tapToCycle = false,
-            cycleTick = cycleTick, onModesChange = { modes = it }, iconSize = 28.dp,
+            cycleTick = cycleTick, onModesChange = { modes = it }, iconSize = 28.dp, status = status,
         )
     }
 }
