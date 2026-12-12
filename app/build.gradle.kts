@@ -6,7 +6,7 @@ plugins {
     id("org.jetbrains.kotlin.plugin.compose")
 }
 
-// senha padrao da camera:  (so vale na rede local); camera.password no local.properties troca
+// senha padrao da camera: camera.password no local.properties (fora do git); no GitHub vem do segredo CAMERA_PASSWORD
 val localProps = Properties().apply {
     val f = rootProject.file("local.properties")
     if (f.exists()) f.inputStream().use { load(it) }

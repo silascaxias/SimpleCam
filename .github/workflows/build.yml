@@ -19,12 +19,18 @@ jobs:
       - name: Versao
         run: echo "APP_VERSION=$(grep '^simplecam.version=' gradle.properties | cut -d= -f2)" >> $GITHUB_ENV
       # A assinatura vem da chave fixa do projeto (app/simplecam-debug.keystore): todo APK instala por cima do anterior.
+      # Senha padrao da camera: segredo CAMERA_PASSWORD do repositorio (fora do codigo), gravada no local.properties
+      - name: Senha padrao da camera
+        env:
+          CAM_PW: ${{ secrets.CAMERA_PASSWORD }}
+        run: |
+          if [ -n "$CAM_PW" ]; then printf 'camera.password=%s\n' "$CAM_PW" >> local.properties; echo "senha embutida"; else echo "segredo CAMERA_PASSWORD vazio: APK sem senha"; fi
       - name: Testes unitarios (core, shared)
         run: chmod +x gradlew && ./gradlew --no-daemon :core:test :shared:desktopTest
       - name: "Gerar APK (debug, ja assinado - instala direto)"
         run: ./gradlew --no-daemon :app:assembleDebug
       # Repo publico: o artefato e baixavel por qualquer pessoa logada no GitHub.
-      # O APK leva a senha padrao da camera (decisao do dono: ela so funciona na rede local).
+      # O APK leva a senha do segredo CAMERA_PASSWORD (ela so funciona na rede local).
       - uses: actions/upload-artifact@v4
         with:
           name: SimpleCam-android-v${{ env.APP_VERSION }}-build${{ github.run_number }}

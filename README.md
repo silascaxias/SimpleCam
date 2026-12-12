@@ -43,14 +43,15 @@ configuracoes). Icone da bandeja: unico jeito de desligar o "clicar atraves". Da
 ## Senha da camera (automatica)
 
 Nao ha campo de senha. A busca tenta, nesta ordem: as senhas que ja funcionaram neste aparelho (ficam guardadas),
-a senha embutida no build e algumas senhas de fabrica comuns. Para embutir outra senha no build,
+a senha embutida no build e algumas senhas de fabrica comuns. Para embutir a senha num build local,
 crie/edite `local.properties` (fica fora do git):
 
 ```
 camera.password=SUA_SENHA
 ```
 
-Os builds do GitHub Actions saem com a senha padrao.
+Nos builds do GitHub Actions a senha vem do segredo `CAMERA_PASSWORD` do repositorio
+(Settings > Secrets and variables > Actions).
 
 ## Notas
 - A camera pode limitar sessoes simultaneas: feche outros visualizadores se nao conectar.
