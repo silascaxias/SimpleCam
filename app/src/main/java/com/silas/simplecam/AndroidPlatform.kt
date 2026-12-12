@@ -30,8 +30,8 @@ class AndroidPlatform(private val activity: Activity) : Platform {
     override fun saveConfig(json: String) {
         File(activity.filesDir, "cameras.json").writeText(json)
         File(activity.getExternalFilesDir(null), "cameras.json").delete()
-        // ao salvar de novo, esquece a queda automatica para SD/software (tenta tudo outra vez)
-        prefs.edit().apply { prefs.all.keys.filter { it.startsWith("soft_") || it.startsWith("forceSd_") }.forEach { remove(it) } }.apply()
+        // nao esquece mais a queda para SD/software ao salvar: a busca automatica salva sozinha sempre que o IP muda,
+        // e esquecer fazia o TV box tentar o FHD de novo (tela verde ate cair para SD)
     }
 
     // versoes antigas guardavam alguns valores como Int/Boolean: le qualquer tipo (getString lancaria ClassCastException)

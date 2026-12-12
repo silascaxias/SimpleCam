@@ -30,14 +30,29 @@ class AndroidCameraEngine(
     @Volatile private var lastFrameAt = 0L
     private val audio = if (cfg.audio) AudioPlayer() else null // so existe com a opcao Som ligada; comeca mudo
 
-    private val qualKey = "qual_${cfg.ip}"
-    private val tcpKey = "tcp_${cfg.ip}"
-    private val softKey = "soft_${cfg.ip}"
+    // o que o app aprendeu (SD, TCP, decoder de software) fica pela posicao da camera: o IP pode mudar sozinho
+    private val qualKey = "qual_${cfg.name}"
+    private val tcpKey = "tcp_${cfg.name}"
+    private val softKey = "soft_${cfg.name}"
+    init { migrateLearned() }
     private var curCfg = initialCfg()
+    private var greenChecks = 0
     private var transportFails = 0
     private var failsNoImage = 0
     private var switching = false // acabou de trocar a qualidade pelo toque: falhas aqui nunca devolvem para a configuracao
     private var lastSwitchAt = 0L
+
+    /** Versoes antigas guardavam por IP: copia o que ja foi aprendido (qualquer IP) para a chave nova. */
+    private fun migrateLearned() {
+        val all = prefs.all
+        val e = prefs.edit()
+        for ((newKey, prefix) in listOf(qualKey to "qual_", tcpKey to "tcp_", softKey to "soft_")) {
+            if (newKey in all) continue
+            val old = all.entries.firstOrNull { it.key.startsWith(prefix) && it.key.substringAfter(prefix).firstOrNull()?.isDigit() == true }?.value
+            when (old) { is String -> e.putString(newKey, old); is Boolean -> e.putBoolean(newKey, old) }
+        }
+        e.apply()
+    }
 
     private fun initialCfg(): CameraCfg {
         var c = cfg.copy(quality = prefs.getString(qualKey, null) ?: if (hdSupported()) "hd" else "sd")
@@ -98,6 +113,33 @@ class AndroidCameraEngine(
             rendered = false; failsNoImage = 0; switching = true
             delay = 2000L
             reconnect("trocando para ${if (toHd) "FHD" else "SD"}")
+        }
+    }
+
+    /**
+     * Amostra da imagem (TextureView), 1 por segundo: [green] = quase tudo verde. O decoder de hardware de alguns
+     * TV boxes (Rockchip) solta quadros verdes quando nao aguenta o FHD; como "chegou quadro", a queda para SD nao
+     * disparava. 3 amostras verdes seguidas: FHD -> SD; ja em SD com hardware -> decoder de software.
+     */
+    fun frameSample(green: Boolean) {
+        h.post {
+            if (!running || client == null) return@post
+            if (!green) { greenChecks = 0; return@post }
+            if (++greenChecks < 3) return@post
+            greenChecks = 0
+            if (!curCfg.isSd(total)) {
+                Log.w(tag, "imagem verde em FHD: usando SD")
+                curCfg = curCfg.copy(quality = "sd", soft = prefs.getBoolean(softKey, false))
+                prefs.edit().putString(qualKey, "sd").apply()
+            } else if (!curCfg.soft) {
+                Log.w(tag, "imagem verde com o decoder de hardware: usando decoder de software")
+                curCfg = curCfg.copy(soft = true)
+                prefs.edit().putBoolean(softKey, true).apply()
+            } else return@post
+            rendered = false; failsNoImage = 0
+            _ui.value = _ui.value.copy(rendered = false)
+            delay = 1000L
+            reconnect("imagem verde: trocando para ${if (curCfg.soft) "decoder de software" else "SD"}")
         }
     }
 
