@@ -22,7 +22,9 @@ class AndroidCameraEngine(
     private val _ui = MutableStateFlow(EngineUi())
     override val ui: StateFlow<EngineUi> = _ui
 
-    private val surfaces = arrayOfNulls<Surface>(2)
+    private var surface: Surface? = null // um decoder so por camera (o OpenGL recorta as 2 lentes)
+    @Volatile private var stats = "" // perda de pacotes / quadros descartados (aparece na etiqueta SD/FHD)
+    val split: Boolean get() = cfg.split
     private var client: RtspClient? = null
     private var running = false
     private var rendered = false // ja exibiu imagem alguma vez nesta sessao
@@ -33,7 +35,8 @@ class AndroidCameraEngine(
     // o que o app aprendeu (SD, TCP, decoder de software) fica pela posicao da camera: o IP pode mudar sozinho
     private val qualKey = "qual_${cfg.name}"
     private val tcpKey = "tcp_${cfg.name}"
-    private val softKey = "soft_${cfg.name}"
+    // "soft2": com um decoder so, o de hardware volta a ser tentado (o "soft_" aprendido com 2 decoders nao vale mais)
+    private val softKey = "soft2_${cfg.name}"
     init { migrateLearned() }
     private var curCfg = initialCfg()
     private val greenChecks = IntArray(2)
@@ -46,7 +49,7 @@ class AndroidCameraEngine(
     private fun migrateLearned() {
         val all = prefs.all
         val e = prefs.edit()
-        for ((newKey, prefix) in listOf(qualKey to "qual_", tcpKey to "tcp_", softKey to "soft_")) {
+        for ((newKey, prefix) in listOf(qualKey to "qual_", tcpKey to "tcp_")) {
             if (newKey in all) continue
             val old = all.entries.firstOrNull { it.key.startsWith(prefix) && it.key.substringAfter(prefix).firstOrNull()?.isDigit() == true }?.value
             when (old) { is String -> e.putString(newKey, old); is Boolean -> e.putBoolean(newKey, old) }
@@ -70,15 +73,18 @@ class AndroidCameraEngine(
         }
     } catch (e: Exception) { true }
 
-    private fun badge() = if (curCfg.isSd(total)) "SD" else "FHD"
+    private fun badge() = (if (curCfg.isSd(total)) "SD" else "FHD") + (if (curCfg.soft) " SW" else " HW") +
+        (if (stats.isNotEmpty()) " · $stats" else "")
     private fun setLabel(s: String) { _ui.value = _ui.value.copy(label = s, badge = badge()) }
 
     // ---------------- superficies (vem das TextureViews) ----------------
-    fun setSurface(i: Int, s: Surface?) {
+    fun setSurface(s: Surface?) {
         h.post {
-            if (s == null) { stopClient(); surfaces[i]?.release(); surfaces[i] = null; return@post }
-            surfaces[i] = s
-            if (surfaces.all { it != null } && running && client == null) connect()
+            if (s == null) { stopClient(); surface = null; return@post } // a Surface e do GlVideoRenderer: ele libera
+            if (s === surface) return@post
+            stopClient()
+            surface = s
+            if (running) connect()
         }
     }
 
@@ -86,7 +92,7 @@ class AndroidCameraEngine(
     override fun start() {
         running = true
         setLabel("${cfg.name}\nconectando…")
-        if (surfaces.all { it != null }) connect()
+        if (surface != null) connect()
     }
 
     override fun stop() { running = false; stopClient() }
@@ -165,7 +171,7 @@ class AndroidCameraEngine(
         _ui.value = _ui.value.copy(badge = badge())
         val me = object { var c: RtspClient? = null }
         me.c = RtspClient(
-            curCfg, total, surfaces.map { it!! },
+            curCfg, total, listOf(surface!!),
             onFirstFrame = {
                 h.post {
                     if (client === me.c) {
@@ -175,6 +181,7 @@ class AndroidCameraEngine(
                 }
             },
             onFrame = { lastFrameAt = System.currentTimeMillis() },
+            onStats = { st -> h.post { if (client === me.c) { stats = st; _ui.value = _ui.value.copy(badge = badge()) } } },
             onError = { e -> h.post { if (client === me.c) handleError(e) } },
             audio = audio,
         )
@@ -250,7 +257,7 @@ class AndroidCameraEngine(
         setLabel("${cfg.name}\nreconectando…\n$reason")
         val d = delay
         delay = minOf(delay + 5000, 20000)
-        h.postDelayed({ if (running && surfaces.all { it != null }) connect() }, d)
+        h.postDelayed({ if (running && surface != null) connect() }, d)
     }
 
     private fun stopClient() {

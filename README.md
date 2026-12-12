@@ -58,3 +58,6 @@ Nos builds do GitHub Actions a senha vem do segredo `CAMERA_PASSWORD` do reposit
 - No Android, `cameras.json` em `/sdcard/Android/data/com.silas.simplecam/files/` (via adb) tem prioridade sobre a configuracao salva.
 - O decoder de hardware de alguns TV boxes (Rockchip) nao aguenta o HD da camera dupla (1920x2160): o app usa o SD e,
   se preciso, o decoder de software.
+- Um decoder so por camera: o quadro inteiro (2 lentes empilhadas) vai para uma textura e o OpenGL desenha cada lente
+  no seu lugar (`GlVideoRenderer`). Com a opcao "Mostrar SD/FHD" a etiqueta mostra tambem HW/SW (decoder), a perda de
+  pacotes e os quadros descartados a cada 2 s.

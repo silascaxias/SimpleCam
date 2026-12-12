@@ -1,80 +1,64 @@
 package com.silas.simplecam
 
 import android.graphics.Bitmap
-import android.graphics.Matrix
-import android.graphics.SurfaceTexture
-import android.view.Surface
 import android.view.TextureView
-import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.offset
-import androidx.compose.foundation.layout.size
-import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.key
+import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
-import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.geometry.Rect
-import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.viewinterop.AndroidView
 import kotlinx.coroutines.delay
-import kotlin.math.roundToInt
 
 /**
- * Video no Android: duas TextureViews (uma por lente) que recebem o MediaCodec direto, sem copiar quadros.
- * O quadro da camera dupla vem com as 2 lentes empilhadas (1920x2160); cada TextureView estica a sua metade (16:9).
+ * Video no Android: UMA TextureView por camera, do tamanho da tela. O decoder (um so) desenha o quadro inteiro
+ * (2 lentes empilhadas) numa textura e o OpenGL recorta e desenha cada lente no seu retangulo (GlVideoRenderer).
  */
 val AndroidVideoLayer: VideoLayer = { engine, lens1, lens2, modifier ->
     val e = engine as AndroidCameraEngine
-    Box(modifier) {
-        // a lente maior primeiro: no modo "sobreposta" a pequena fica por cima
-        val order = if (lens1.width >= lens2.width) listOf(0 to lens1, 1 to lens2) else listOf(1 to lens2, 0 to lens1)
-        for ((i, r) in order) key(i) { Lens(e, i, r) }
+    val renderer = remember(e) { GlVideoRenderer(e.split) }
+    val view = remember(e) { arrayOfNulls<TextureView>(1) }
+    SideEffect { renderer.setRects(lens1.arr(), lens2.arr()) }
+    val r1 by rememberUpdatedState(lens1) // o modo das lentes muda: a amostra de verde usa os retangulos atuais
+    val r2 by rememberUpdatedState(lens2)
+    DisposableEffect(renderer) {
+        renderer.onInput = { s -> e.setSurface(s) }
+        onDispose { e.setSurface(null); renderer.quit() }
     }
-}
-
-@Composable
-private fun Lens(engine: AndroidCameraEngine, index: Int, r: Rect) {
-    val d = LocalDensity.current
-    val view = remember { arrayOfNulls<TextureView>(1) }
-    LaunchedEffect(engine) { // cada lente tem o seu decoder: as duas avaliam
+    LaunchedEffect(e) { // 1x por segundo: a imagem de cada lente esta toda verde? (decoder que se perdeu)
         while (true) {
             delay(1000)
             val tv = view[0] ?: continue
-            if (!tv.isAvailable || !engine.ui.value.live) continue // so com video chegando (nao o quadro velho da reconexao)
-            val bmp = runCatching { tv.getBitmap(32, 18) }.getOrNull() ?: continue
-            engine.frameSample(index, isGreen(bmp))
+            if (!tv.isAvailable || !e.ui.value.live || tv.width <= 0 || tv.height <= 0) continue
+            val bw = 96; val bh = maxOf(1, bw * tv.height / tv.width)
+            val bmp = runCatching { tv.getBitmap(bw, bh) }.getOrNull() ?: continue
+            val sx = bw.toFloat() / tv.width; val sy = bh.toFloat() / tv.height
+            e.frameSample(0, isGreen(bmp, r1, sx, sy))
+            if (e.split) e.frameSample(1, isGreen(bmp, r2, sx, sy))
             bmp.recycle()
         }
     }
     AndroidView(
         factory = { ctx ->
             TextureView(ctx).also { view[0] = it }.apply {
-                addOnLayoutChangeListener { v, _, t, _, b, _, _, _, _ ->
-                    val m = Matrix()
-                    m.setScale(1f, 2f, 0f, if (index == 0) 0f else (b - t).toFloat()) // so a metade de cima / de baixo
-                    (v as TextureView).setTransform(m)
-                }
-                surfaceTextureListener = object : TextureView.SurfaceTextureListener {
-                    override fun onSurfaceTextureAvailable(st: SurfaceTexture, w: Int, h: Int) { engine.setSurface(index, Surface(st)) }
-                    override fun onSurfaceTextureSizeChanged(st: SurfaceTexture, w: Int, h: Int) {}
-                    override fun onSurfaceTextureDestroyed(st: SurfaceTexture): Boolean { engine.setSurface(index, null); return true }
-                    override fun onSurfaceTextureUpdated(st: SurfaceTexture) {}
-                }
+                isOpaque = false // fora das lentes fica transparente (varias cameras se sobrepoem)
+                surfaceTextureListener = renderer
             }
         },
-        modifier = Modifier
-            .offset { IntOffset(r.left.roundToInt(), r.top.roundToInt()) }
-            .size(with(d) { r.width.toDp() }, with(d) { r.height.toDp() })
-            .clipToBounds(), // o zoom de 2x da TextureView nao pode vazar para a outra lente
+        modifier = modifier,
     )
 }
 
+private fun Rect.arr() = floatArrayOf(left, top, right, bottom)
+
 /** Quadro "verde" do decoder que nao conseguiu decodificar (YUV zerado = verde): quase todos os pontos verdes. */
-private fun isGreen(b: Bitmap): Boolean {
+private fun isGreen(b: Bitmap, r: Rect, sx: Float, sy: Float): Boolean {
+    val x0 = (r.left * sx).toInt().coerceIn(0, b.width - 1); val x1 = (r.right * sx).toInt().coerceIn(x0 + 1, b.width)
+    val y0 = (r.top * sy).toInt().coerceIn(0, b.height - 1); val y1 = (r.bottom * sy).toInt().coerceIn(y0 + 1, b.height)
     var green = 0; var n = 0
-    for (y in 0 until b.height) for (x in 0 until b.width) {
+    for (y in y0 until y1) for (x in x0 until x1) {
         val c = b.getPixel(x, y)
         val rr = (c shr 16) and 0xff; val g = (c shr 8) and 0xff; val bb = c and 0xff
         n++
