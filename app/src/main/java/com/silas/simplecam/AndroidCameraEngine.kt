@@ -136,7 +136,13 @@ class AndroidCameraEngine(
                 Log.w(tag, "imagem verde com o decoder de hardware: usando decoder de software")
                 curCfg = curCfg.copy(soft = true)
                 prefs.edit().putBoolean(softKey, true).apply()
-            } else return@post
+            } else {
+                // ja no decoder de software e ainda verde (o decoder se perdeu): reinicia a conexao, volta em segundos
+                Log.w(tag, "imagem verde no decoder de software: reconectando")
+                delay = 4000L
+                reconnect("imagem verde: reiniciando o vídeo")
+                return@post
+            }
             rendered = false; failsNoImage = 0 // (o estado da tela continua "ja mostrou imagem": o quadro velho fica escurecido)
             delay = 4000L // a camera limita sessoes: espera a anterior fechar (com 1 s ela recusava: "respondeu 0")
             reconnect("imagem verde: trocando para ${if (curCfg.soft) "decoder de software" else "SD"}")

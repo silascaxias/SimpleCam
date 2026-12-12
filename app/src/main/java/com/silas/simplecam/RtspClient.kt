@@ -361,13 +361,16 @@ class RtspClient(
         private val info = MediaCodec.BufferInfo()
         private var first = true
         private val resync = java.util.concurrent.atomic.AtomicBoolean(false)
+        // um quadro nao entrou no decoder (sem buffer livre / fila estourada): os quadros seguintes ja na fila dependem
+        // dele e saem verdes/borrados ate o proximo keyframe. Entao descarta tudo ate o proximo keyframe.
+        @Volatile private var skipUntilKey = false
         @Volatile private var alive = true
         private val pump = Thread({ pumpLoop() }, "dec-${cfg.name}").also { it.start() }
 
         /** Enfileira o quadro. Falso se a fila estourou (decoder nao acompanha): limpa a fila e pede novo keyframe. */
         fun offer(au: ByteArray, ptsUs: Long, key: Boolean, params: ByteArray?): Boolean {
             if (queue.offer(Au(au, ptsUs, key, params))) return true
-            queue.clear(); resync.set(true)
+            queue.clear(); resync.set(true); skipUntilKey = true
             return false
         }
 
@@ -404,7 +407,8 @@ class RtspClient(
                     throw RtspException(RtspException.Kind.UNSUPPORTED, "decoder $mime indisponivel: ${e.message}")
                 }
             }
-            for (c in codecs) if (!feedOne(c, a)) resync.set(true)
+            if (skipUntilKey) { if (!a.key) return; skipUntilKey = false }
+            for (c in codecs) if (!feedOne(c, a)) { resync.set(true); skipUntilKey = true }
         }
 
         /** Decoder de hardware (padrao) ou, se cfg.soft, o de software do Android (limite 1280x720). */
