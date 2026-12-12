@@ -30,12 +30,17 @@ class MainActivity : ComponentActivity() {
     private var wakeLock: PowerManager.WakeLock? = null
     private var engines: List<AndroidCameraEngine> = emptyList()
     private var cameraShown = false
-    @Volatile private var visible = false // em primeiro plano (a busca automatica pausa em segundo plano)
+    @Volatile private var visible = false
+    private val wifiHandler = android.os.Handler(android.os.Looper.getMainLooper())
+    private val wifiCheck = object : Runnable {
+        override fun run() { WifiKeeper.ensureOn(this@MainActivity); wifiHandler.postDelayed(this, 20_000) }
+    } // em primeiro plano (a busca automatica pausa em segundo plano)
 
     override fun onCreate(b: Bundle?) {
         super.onCreate(b)
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         platform = AndroidPlatform(this)
+        WifiKeeper.ensureOn(this)
         setContent { App() }
     }
 
@@ -81,6 +86,7 @@ class MainActivity : ComponentActivity() {
         super.onStart()
         visible = true
         immersive()
+        wifiHandler.post(wifiCheck) // Wi-Fi desligado (queda de energia, alguem desligou): liga de novo, a cada 20 s
         val wm = applicationContext.getSystemService(Context.WIFI_SERVICE) as WifiManager
         wifiLock = wm.createWifiLock(WifiManager.WIFI_MODE_FULL_HIGH_PERF, "simplecam").apply { acquire() }
         wakeLock = (getSystemService(Context.POWER_SERVICE) as PowerManager)
@@ -90,6 +96,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onStop() {
         visible = false
+        wifiHandler.removeCallbacks(wifiCheck)
         engines.forEach { it.stop() }
         wifiLock?.release(); wakeLock?.release()
         super.onStop()

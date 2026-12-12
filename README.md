@@ -26,7 +26,8 @@ gradlew :app:assembleRelease          # app/build/outputs/apk/release/app-releas
 adb install -r SimpleCam.apk
 ```
 Controle remoto: setas esquerda/direita trocam o modo; OK, Enter ou Menu abrem a configuracao.
-Abre sozinho no boot (alguns boxes exigem permitir "iniciar automaticamente").
+Abre sozinho no boot (alguns boxes exigem permitir "iniciar automaticamente") e liga o Wi-Fi se ele voltar desligado
+(queda de energia; ate o Android 9). Tambem reabre sozinho depois de atualizar.
 Para testes ha um emulador parecido com o TV box (`TVBox_RK3228`: Android TV API 25, 1280x720, x86).
 
 ## PC
