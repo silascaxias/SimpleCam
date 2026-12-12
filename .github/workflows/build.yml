@@ -30,7 +30,7 @@ jobs:
       - name: "Gerar APK (debug, ja assinado - instala direto)"
         run: ./gradlew --no-daemon :app:assembleDebug
       # Repo publico: o artefato e baixavel por qualquer pessoa logada no GitHub.
-      # Por isso o APK sai SEM a senha da camera (campo vazio; preencha na tela de configuracao do app).
+      # O APK leva a senha padrao da camera (decisao do dono: ela so funciona na rede local).
       - uses: actions/upload-artifact@v4
         with:
           name: SimpleCam-android-v${{ env.APP_VERSION }}-build${{ github.run_number }}

@@ -42,15 +42,14 @@ configuracoes). Icone da bandeja: unico jeito de desligar o "clicar atraves". Da
 ## Senha da camera (automatica)
 
 Nao ha campo de senha. A busca tenta, nesta ordem: as senhas que ja funcionaram neste aparelho (ficam guardadas),
-a senha embutida no build e algumas senhas de fabrica comuns. Para embutir a sua senha no build, crie/edite
-`local.properties` (fica fora do git):
+a senha embutida no build e algumas senhas de fabrica comuns. Para embutir outra senha no build,
+crie/edite `local.properties` (fica fora do git):
 
 ```
 camera.password=SUA_SENHA
 ```
 
-Os builds do GitHub Actions saem sem a senha (o repositorio e publico). Num aparelho que ja usava o app a senha salva
-continua valendo; num aparelho novo, use um build local com `camera.password` ou coloque um `cameras.json` via adb.
+Os builds do GitHub Actions saem com a senha padrao.
 
 ## Notas
 - A camera pode limitar sessoes simultaneas: feche outros visualizadores se nao conectar.
