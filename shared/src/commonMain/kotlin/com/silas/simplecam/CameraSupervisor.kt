@@ -72,6 +72,7 @@ class CameraSupervisor(private val platform: Platform, private val maxCameras: I
         var lastScan = -1L
         var badSince = 0L
         var lastRestart = now()
+        var lastProbe = now()
         if (_cameras.value.isEmpty()) _status.value = "Procurando câmeras na rede…"
         while (isActive) {
             if (!active()) { badSince = 0; delay(2000); continue }
@@ -90,7 +91,10 @@ class CameraSupervisor(private val platform: Platform, private val maxCameras: I
                 else -> sinceScan >= 5 * 60_000
             }
             if (due) {
-                val changed = scanOnce(cams, h)
+                // conferir a senha de novo na camera em uso so de vez em quando: cada conferencia ocupa uma sessao dela
+                val probe = badFor >= 60_000 && t - lastProbe >= 60_000
+                if (probe) lastProbe = t
+                val changed = scanOnce(cams, h, probe)
                 lastScan = now()
                 if (changed) { badSince = 0; lastRestart = now() }
             }
@@ -104,7 +108,7 @@ class CameraSupervisor(private val platform: Platform, private val maxCameras: I
     }
 
     /** Uma varredura. true = a lista de cameras mudou. */
-    private fun scanOnce(cams: List<CameraCfg>, health: List<Boolean>): Boolean {
+    private fun scanOnce(cams: List<CameraCfg>, health: List<Boolean>, probeCurrent: Boolean): Boolean {
         if (cams.isEmpty()) _status.value = "Procurando câmeras na rede…"
         val open = mutableListOf<String>()
         val hadNet = try {
@@ -121,6 +125,8 @@ class CameraSupervisor(private val platform: Platform, private val maxCameras: I
         for (ip in synchronized(open) { open.toList() }.sortedBy { octet(it) }) {
             val cur = live[ip]
             if (cur != null) { found[ip] = CameraFound(ip, cur.user, cur.password); continue } // ja funcionando: nem confere
+            val inUse = cams.firstOrNull { it.ip == ip }
+            if (inUse != null && !probeCurrent) { found[ip] = CameraFound(ip, inUse.user, inUse.password); continue } // reconectando
             when (val p = findPassword(ip, cams)) {
                 null -> noAnswer += ip
                 WRONG -> wrongPassword += ip

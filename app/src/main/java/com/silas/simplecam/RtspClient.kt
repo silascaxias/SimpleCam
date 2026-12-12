@@ -79,7 +79,7 @@ class RtspClient(
     }
 
     // ---------------- RTSP control ----------------
-    private class Resp(val code: Int, val headers: Map<String, String>, val body: String)
+    private class Resp(val code: Int, val headers: Map<String, String>, val body: String, val status: String = "")
 
     private val T = "SimpleCam"
     private var nfl = 0
@@ -141,7 +141,7 @@ class RtspClient(
                 retried = true; continue
             }
             if (code == 401 || code == 403) throw RtspException(RtspException.Kind.AUTH, "$method: $status")
-            return Resp(code, h, body)
+            return Resp(code, h, body, status)
         }
     }
 
@@ -153,7 +153,8 @@ class RtspClient(
         }
         Log.i(T, "conectando ${cfg.ip}")
         val d = send("DESCRIBE", base, "Accept: application/sdp")
-        if (d.code != 200) throw RtspException(RtspException.Kind.NETWORK, "DESCRIBE respondeu ${d.code}")
+        if (d.code != 200) throw RtspException(RtspException.Kind.NETWORK,
+            "DESCRIBE respondeu ${d.code}" + if (d.code == 0) " ('${d.status.take(40)}': câmera ocupada?)" else "")
         val video = Sdp.parseVideo(d.body) ?: throw RtspException(RtspException.Kind.UNSUPPORTED, "sem video no SDP")
         if (video.codec != "H264" && video.codec != "H265" && video.codec != "HEVC")
             throw RtspException(RtspException.Kind.UNSUPPORTED, "codec ${video.codec}")

@@ -38,13 +38,13 @@ val AndroidVideoLayer: VideoLayer = { engine, lens1, lens2, modifier ->
 private fun Lens(engine: AndroidCameraEngine, index: Int, r: Rect) {
     val d = LocalDensity.current
     val view = remember { arrayOfNulls<TextureView>(1) }
-    if (index == 0) LaunchedEffect(engine) { // so a lente 1 avalia: o decoder e o mesmo nas duas
+    LaunchedEffect(engine) { // cada lente tem o seu decoder: as duas avaliam
         while (true) {
             delay(1000)
             val tv = view[0] ?: continue
-            if (!tv.isAvailable || !engine.ui.value.rendered) continue
+            if (!tv.isAvailable || !engine.ui.value.live) continue // so com video chegando (nao o quadro velho da reconexao)
             val bmp = runCatching { tv.getBitmap(32, 18) }.getOrNull() ?: continue
-            engine.frameSample(isGreen(bmp))
+            engine.frameSample(index, isGreen(bmp))
             bmp.recycle()
         }
     }

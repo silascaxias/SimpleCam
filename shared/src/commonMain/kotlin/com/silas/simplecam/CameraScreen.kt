@@ -7,6 +7,8 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -121,6 +123,10 @@ fun CameraScreen(
             val o = Offset(if (n > 1 && horizontal) i * aw else 0f, if (n > 1 && !horizontal) i * ah else 0f)
             val (r1, r2) = DualLayout.rects(modes.getOrElse(i) { defaultMode }, aw, ah, margin)
             video(e, r1.translate(o), r2.translate(o), Modifier.fillMaxSize())
+            if (uis.getOrNull(i)?.let { it.rendered && !it.live } == true) { // reconectando: o quadro na tela e velho
+                Box(Modifier.offset { androidx.compose.ui.unit.IntOffset(o.x.toInt(), o.y.toInt()) }
+                    .size(with(d) { aw.toDp() }, with(d) { ah.toDp() }).background(Color(0xC0000000)))
+            }
         }
 
         if (label.isNotEmpty()) {

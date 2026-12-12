@@ -36,7 +36,7 @@ class AndroidCameraEngine(
     private val softKey = "soft_${cfg.name}"
     init { migrateLearned() }
     private var curCfg = initialCfg()
-    private var greenChecks = 0
+    private val greenChecks = IntArray(2)
     private var transportFails = 0
     private var failsNoImage = 0
     private var switching = false // acabou de trocar a qualidade pelo toque: falhas aqui nunca devolvem para a configuracao
@@ -121,12 +121,13 @@ class AndroidCameraEngine(
      * TV boxes (Rockchip) solta quadros verdes quando nao aguenta o FHD; como "chegou quadro", a queda para SD nao
      * disparava. 3 amostras verdes seguidas: FHD -> SD; ja em SD com hardware -> decoder de software.
      */
-    fun frameSample(green: Boolean) {
+    fun frameSample(lens: Int, green: Boolean) {
         h.post {
             if (!running || client == null) return@post
-            if (!green) { greenChecks = 0; return@post }
-            if (++greenChecks < 3) return@post
-            greenChecks = 0
+            // um decoder por lente: no Rockchip so um deles pode sair verde, entao cada lente conta sozinha
+            if (!green) { greenChecks[lens] = 0; return@post }
+            if (++greenChecks[lens] < 3) return@post
+            greenChecks.fill(0)
             if (!curCfg.isSd(total)) {
                 Log.w(tag, "imagem verde em FHD: usando SD")
                 curCfg = curCfg.copy(quality = "sd", soft = prefs.getBoolean(softKey, false))
@@ -136,9 +137,8 @@ class AndroidCameraEngine(
                 curCfg = curCfg.copy(soft = true)
                 prefs.edit().putBoolean(softKey, true).apply()
             } else return@post
-            rendered = false; failsNoImage = 0
-            _ui.value = _ui.value.copy(rendered = false)
-            delay = 1000L
+            rendered = false; failsNoImage = 0 // (o estado da tela continua "ja mostrou imagem": o quadro velho fica escurecido)
+            delay = 4000L // a camera limita sessoes: espera a anterior fechar (com 1 s ela recusava: "respondeu 0")
             reconnect("imagem verde: trocando para ${if (curCfg.soft) "decoder de software" else "SD"}")
         }
     }
@@ -217,12 +217,12 @@ class AndroidCameraEngine(
                 transportFails = 0
                 curCfg = curCfg.copy(tcp = !curCfg.tcp)
                 prefs.edit().putBoolean(tcpKey, curCfg.tcp).apply()
-                delay = 1000L
+                delay = 3000L
                 reconnect("trocando para ${if (curCfg.tcp) "TCP" else "UDP"}")
             } else reconnect(why) // 1a falha: tenta de novo antes de trocar o transporte
             return
         }
-        if (maybeFallback(false)) { delay = 1000L; reconnect("trocando para SD\n(antes: ${if (cfg.showReason) chain(e) else "sem imagem em FHD"})"); return }
+        if (maybeFallback(false)) { delay = 3000L; reconnect("trocando para SD\n(antes: ${if (cfg.showReason) chain(e) else "sem imagem em FHD"})"); return }
         if (cfg.split && !rendered && !curCfg.isSd(total)) { reconnect(why); return } // 1a falha em HD: tenta de novo antes de cair para SD
         if ((rendered || switching) && friendlyRetry(e)) { reconnect(if (cfg.showReason) chain(e) else e.javaClass.simpleName); return }
         // nunca desiste nem volta para a configuracao: tenta de novo em loop. Se o IP mudou, a busca automatica
