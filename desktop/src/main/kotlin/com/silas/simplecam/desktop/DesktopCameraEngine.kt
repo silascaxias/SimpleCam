@@ -85,19 +85,32 @@ class DesktopCameraEngine(
                 g.start()
                 val conv = Java2DFrameConverter()
                 var needKey = true
+                var lastKey = 0L; var frozenSince = 0L
                 try {
                     while (running && !restart) {
                         val f = g.grab() ?: break
                         if (f.image != null) {
+                            if (f.keyFrame) {
+                                val now = System.currentTimeMillis()
+                                if (DIAG && lastKey > 0) log("[${cfg.ip}] diag: quadro-chave apos ${now - lastKey} ms")
+                                lastKey = now
+                            }
                             // sem o quadro-chave de referencia o decodificador mostra cinza com so o que se mexeu: espera o 1o
                             if (needKey) { if (!f.keyFrame) continue; needKey = false }
                             val img = conv.convert(f) ?: continue
                             // perda de pacote: o decoder perde a referencia e mostra cinza so com o que se mexeu.
                             // Descarta, segura a ultima imagem boa e espera o proximo quadro-chave.
-                            if (isGarbage(img)) {
-                                if (!needKey) log("[${cfg.ip}] quadro cinza descartado; aguardando quadro-chave")
+                            val gray = grayPercent(img)
+                            if (gray > 85) {
+                                if (!needKey) log("[${cfg.ip}] quadro cinza descartado ($gray% cinza, chave=${f.keyFrame}); aguardando quadro-chave")
+                                if (DIAG) saveDiag(img, gray)
+                                if (frozenSince == 0L) frozenSince = System.currentTimeMillis()
                                 needKey = true
                                 continue
+                            }
+                            if (frozenSince > 0) {
+                                if (DIAG) log("[${cfg.ip}] diag: imagem parada por ${System.currentTimeMillis() - frozenSince} ms")
+                                frozenSince = 0L
                             }
                             frame.value = img.toComposeImageBitmap()
                             if (!gotFrame) { gotFrame = true; wait = 3000L; transportFails = 0; setUi("", rendered = true) }
@@ -122,11 +135,22 @@ class DesktopCameraEngine(
         }
     }
 
-    /** Quadro quase todo cinza-medio (128): decodificado sem referencia. Amostra ~2000 pontos. */
-    private fun isGarbage(img: java.awt.image.BufferedImage): Boolean {
+    /** Diagnostico (-Dsimplecam.diag=true): guarda os quadros descartados em ~/.simplecam/gray/. */
+    private fun saveDiag(img: java.awt.image.BufferedImage, gray: Int) {
+        runCatching {
+            val dir = java.io.File(System.getProperty("user.home"), ".simplecam/gray").also { it.mkdirs() }
+            val small = java.awt.image.BufferedImage(img.width / 3, img.height / 3, java.awt.image.BufferedImage.TYPE_3BYTE_BGR)
+            small.createGraphics().apply { drawImage(img, 0, 0, small.width, small.height, null); dispose() }
+            val name = java.time.LocalTime.now().toString().replace(":", "").replace(".", "_")
+            javax.imageio.ImageIO.write(small, "jpg", java.io.File(dir, "${name}_$gray.jpg"))
+        }
+    }
+
+    /** % de pontos cinza-medio (~128): quadro decodificado sem referencia fica quase todo assim. Amostra ~2000 pontos. */
+    private fun grayPercent(img: java.awt.image.BufferedImage): Int {
         val w = img.width; val h = img.height
-        val data = (img.raster.dataBuffer as? java.awt.image.DataBufferByte)?.data ?: return false
-        if (data.size < w * h * 3) return false
+        val data = (img.raster.dataBuffer as? java.awt.image.DataBufferByte)?.data ?: return 0
+        if (data.size < w * h * 3) return 0
         val stepX = maxOf(1, w / 48); val stepY = maxOf(1, h / 40)
         var n = 0; var near = 0
         var y = 0
@@ -141,8 +165,10 @@ class DesktopCameraEngine(
             }
             y += stepY
         }
-        return n > 0 && near * 100 / n > 85
+        return if (n > 0) near * 100 / n else 0
     }
+
+    private companion object { val DIAG = System.getProperty("simplecam.diag") == "true" }
 
     private fun log(msg: String) {
         runCatching {
