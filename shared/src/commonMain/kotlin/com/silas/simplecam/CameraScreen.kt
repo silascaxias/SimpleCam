@@ -68,7 +68,7 @@ fun CameraScreen(
     }
 
     DisposableEffect(engines) {
-        engines.forEach { it.start() }
+        engines.forEach { it.setMuted(muted); it.start() } // camera recriada (busca automatica): segue o icone de som
         onDispose { engines.forEach { it.stop() } }
     }
 
