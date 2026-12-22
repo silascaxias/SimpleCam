@@ -80,7 +80,8 @@ class CameraSupervisor(private val platform: Platform, private val maxCameras: I
             val h = health()
             val allLive = cams.isNotEmpty() && h.size == cams.size && h.all { it }
             val t = now()
-            if (allLive) badSince = 0 else if (badSince == 0L) badSince = t
+            // video ao vivo: apaga o aviso da ultima busca (ex.: "nenhum aparelho" visto enquanto a camera reiniciava)
+            if (allLive) { badSince = 0; _status.value = "" } else if (badSince == 0L) badSince = t
             val badFor = if (badSince == 0L) 0L else t - badSince
             val sinceScan = if (lastScan < 0) Long.MAX_VALUE else t - lastScan
 
